@@ -1,5 +1,7 @@
 ﻿namespace Onnxify.Compiler;
 
+using Onnxify;
+
 /// <summary>
 /// Internal mutable construction helper used by future frontends and by compiler tests.
 /// </summary>
@@ -99,6 +101,65 @@ internal sealed class CompilerComputationTreeBuilder
         }
 
         target.Add(member);
+    }
+
+    public void RemoveUnusedCompositeInitializers(IEnumerable<string> candidateNames)
+    {
+        var candidates = candidateNames.ToHashSet(StringComparer.Ordinal);
+        if (candidates.Count == 0)
+        {
+            return;
+        }
+
+        var referencedNames = _outputs.Select(static value => value.Name)
+            .Concat(_operations.SelectMany(GetReferences).Select(static reference => reference.Name))
+            .Concat(_operations.OfType<CompilerOnnxStep>().SelectMany(static operation => GetNestedGraphReferences(operation.Node)))
+            .ToHashSet(StringComparer.Ordinal);
+        _initializers.RemoveAll(member => candidates.Contains(member.Name) && !referencedNames.Contains(member.Name));
+    }
+
+    private static IEnumerable<string> GetNestedGraphReferences(OnnxNode node)
+    {
+        foreach (var attribute in node.Attributes)
+        {
+            foreach (var graph in GetGraphs(attribute.GetValue()))
+            {
+                foreach (var nestedNode in graph.Nodes)
+                {
+                    foreach (var edge in nestedNode.Inputs.Concat(nestedNode.Outputs))
+                    {
+                        yield return edge.Name;
+                    }
+
+                    foreach (var nestedReference in GetNestedGraphReferences(nestedNode))
+                    {
+                        yield return nestedReference;
+                    }
+                }
+
+                foreach (var output in graph.Outputs)
+                {
+                    yield return output.Name;
+                }
+            }
+        }
+    }
+
+    private static IEnumerable<OnnxGraph> GetGraphs(object value)
+    {
+        if (value is OnnxGraph graph)
+        {
+            yield return graph;
+            yield break;
+        }
+
+        if (value is IEnumerable<OnnxGraph> graphs)
+        {
+            foreach (var nestedGraph in graphs)
+            {
+                yield return nestedGraph;
+            }
+        }
     }
 
     public void AddOperation(CompilerComputationStep operation)

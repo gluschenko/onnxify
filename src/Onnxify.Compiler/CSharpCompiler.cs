@@ -943,25 +943,49 @@ internal sealed class CSharpSyntaxScanner
         IReadOnlyList<CompilerScanValue> outputs
     )
     {
-        if (!TryGetStaticReturnExpression(body, out var returnExpression)
-            || returnExpression is not CompilerInvocationExpression invocation
-            || !CompilerOperatorRegistry.TryGetTorchSharpCall(invocation.Target, out var mapping, out var receiver)
-            || mapping is null)
+        if (!TryGetStaticReturnExpression(body, out var returnExpression) || returnExpression is null)
         {
             return (inputs, outputs);
         }
 
-        var inputExpressions = new List<CompilerExpression>();
-        if (receiver is not null)
+        CompilerOperator? mapping;
+        CompilerInvocationExpression? invocation = null;
+        IReadOnlyList<CompilerExpression> inputExpressions;
+        if (returnExpression is CompilerInvocationExpression call
+            && CompilerOperatorRegistry.TryGetTorchSharpCall(call.Target, out mapping, out var receiver)
+            && mapping is not null)
         {
-            inputExpressions.Add(receiver);
+            invocation = call;
+            inputExpressions = (receiver is null ? Array.Empty<CompilerExpression>() : [receiver])
+                .Concat(call.Arguments)
+                .ToArray();
+        }
+        else if (returnExpression is CompilerBinaryExpression binary
+            && CompilerOperatorRegistry.TryGetTorchSharpBinaryOperator(binary.Operator, out mapping)
+            && mapping is not null)
+        {
+            inputExpressions = [binary.Left, binary.Right];
+        }
+        else if (returnExpression is CompilerUnaryExpression unary
+            && CompilerOperatorRegistry.TryGetTorchSharpUnaryOperator(unary.Operator, out mapping)
+            && mapping is not null)
+        {
+            inputExpressions = [unary.Expression];
+        }
+        else
+        {
+            return (inputs, outputs);
         }
 
-        inputExpressions.AddRange(invocation.Arguments);
         var typedInputs = inputs.ToDictionary(input => input.Name, input => input, StringComparer.Ordinal);
-        for (var index = 0; index < Math.Min(inputExpressions.Count, mapping.InputElementTypes.Count); index++)
+        var inputElementTypes = invocation is not null
+            && CompilerOperatorRegistry.TryGetTorchSharpCall(invocation.Target, out _, out var callReceiver)
+            && CompilerOperatorRegistry.GetTorchSharpCallName(invocation.Target, callReceiver) == "Tensor.masked_fill"
+            ? new CompilerElementType?[] { null, CompilerElementType.Boolean, null }
+            : mapping.InputElementTypes;
+        for (var index = 0; index < Math.Min(inputExpressions.Count, inputElementTypes.Count); index++)
         {
-            if (mapping.InputElementTypes[index] is not { } elementType
+            if (inputElementTypes[index] is not { } elementType
                 || inputExpressions[index] is not CompilerReferenceExpression reference
                 || !typedInputs.TryGetValue(reference.Name, out var input)
                 || input.Type is not CompilerTensorType tensorType)
@@ -976,7 +1000,9 @@ internal sealed class CSharpSyntaxScanner
                 input.CSharpTypeName);
         }
 
-        var outputElementType = mapping.GetTorchSharpOutputElementType(invocation);
+        var outputElementType = invocation is null
+            ? mapping.OutputElementType
+            : mapping.GetTorchSharpOutputElementType(invocation);
         var typedOutputs = outputElementType is { } outputType && outputs.Count == 1
             ? [new CompilerScanValue(
                 outputs[0].Name,

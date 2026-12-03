@@ -868,13 +868,14 @@ internal static class OnnxCompilerFrontend
             knownTypes[stateType.Key] = stateType.Value;
         }
 
-        ImportNodes(
+        var compositeInternalInitializers = ImportNodes(
             graph: graph,
             builder: builder,
             knownTypes: knownTypes,
             document: document,
             caller: caller,
             diagnostics: diagnostics);
+        builder.RemoveUnusedCompositeInitializers(compositeInternalInitializers);
 
         var result = builder.Build();
         return result;
@@ -884,7 +885,7 @@ internal static class OnnxCompilerFrontend
     /// Imports nodes in source order and normalizes attributes by name for a stable intermediate representation.
     /// Unknown ONNX operators remain generic operations and produce a warning for later backend stages.
     /// </summary>
-    private static void ImportNodes(
+    private static IReadOnlyCollection<string> ImportNodes(
         OnnxGraph graph,
         CompilerComputationTreeBuilder builder,
         IReadOnlyDictionary<string, CompilerType> knownTypes,
@@ -893,6 +894,7 @@ internal static class OnnxCompilerFrontend
         List<CompilerDiagnostic> diagnostics
     )
     {
+        var compositeInternalInitializers = new HashSet<string>(StringComparer.Ordinal);
         for (var nodeIndex = 0; nodeIndex < graph.Nodes.Count; nodeIndex++)
         {
             var node = graph.Nodes[nodeIndex];
@@ -926,6 +928,17 @@ internal static class OnnxCompilerFrontend
                 }
 
                 builder.AddOperation(compositeOperation);
+                for (var consumedIndex = nodeIndex; consumedIndex < nodeIndex + consumedNodeCount; consumedIndex++)
+                {
+                    foreach (var input in graph.Nodes[consumedIndex].Inputs)
+                    {
+                        if (graph.GetValue(input.Name) is OnnxTensor or OnnxSparseTensor)
+                        {
+                            compositeInternalInitializers.Add(input.Name);
+                        }
+                    }
+                }
+
                 nodeIndex += consumedNodeCount - 1;
                 continue;
             }
@@ -1046,6 +1059,8 @@ internal static class OnnxCompilerFrontend
 
             builder.AddOperation(operation);
         }
+
+        return compositeInternalInitializers;
     }
 
     private static void AddValue(

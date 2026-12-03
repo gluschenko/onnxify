@@ -5609,9 +5609,9 @@ public sealed class ArithmeticCompilerTests
                 C = negative,
             }));
         AddBitShift("mask_shift", mask.Name, "right_unsigned", "shifted_mask", "RIGHT");
-        AddGenericUnary("bitwise_not_mask", "BitwiseNot", "shifted_mask", "sign_mask");
+        AddBitwiseNot("bitwise_not_mask", "shifted_mask", "sign_mask");
         AddBitShift("value_shift", "left_unsigned", "right_unsigned", "shifted_value", "RIGHT");
-        AddGenericBinary("sign_extend", "BitwiseOr", "shifted_value", "sign_mask", "negative_unsigned");
+        AddBitwiseOr("sign_extend", "shifted_value", "sign_mask", "negative_unsigned");
         AddCast("cast_negative", "negative_unsigned", signedCode, "negative_signed");
         AddCast("cast_positive", "shifted_value", signedCode, "positive_signed");
         model.Graph.AddNode(new Onnxify.Where(
@@ -5639,38 +5639,38 @@ public sealed class ArithmeticCompilerTests
 
         void AddBitShift(string name, string left, string right, string output, string shiftDirection)
         {
-            model.Graph.AddNode(new OnnxNode(
+            model.Graph.AddNode(new Onnxify.BitShift(
                 name,
-                "BitShift",
-                string.Empty,
-                string.Empty,
-                [new OnnxEdge(left), new OnnxEdge(right)],
-                [new OnnxEdge(output)],
-                [new OnnxAttribute<string>("direction", shiftDirection)]));
+                new Onnxify.BitShiftInputOutputOptions
+                {
+                    X = new OnnxEdge(left),
+                    Y = new OnnxEdge(right),
+                    Z = new OnnxEdge(output),
+                    Direction = shiftDirection,
+                }));
         }
 
-        void AddGenericUnary(string name, string opType, string input, string output)
+        void AddBitwiseNot(string name, string input, string output)
         {
-            model.Graph.AddNode(new OnnxNode(
+            model.Graph.AddNode(new Onnxify.BitwiseNot(
                 name,
-                opType,
-                string.Empty,
-                string.Empty,
-                [new OnnxEdge(input)],
-                [new OnnxEdge(output)],
-                []));
+                new Onnxify.BitwiseNotInputOutputOptions
+                {
+                    X = new OnnxEdge(input),
+                    Y = new OnnxEdge(output),
+                }));
         }
 
-        void AddGenericBinary(string name, string opType, string left, string right, string output)
+        void AddBitwiseOr(string name, string left, string right, string output)
         {
-            model.Graph.AddNode(new OnnxNode(
+            model.Graph.AddNode(new Onnxify.BitwiseOr(
                 name,
-                opType,
-                string.Empty,
-                string.Empty,
-                [new OnnxEdge(left), new OnnxEdge(right)],
-                [new OnnxEdge(output)],
-                []));
+                new Onnxify.BitwiseOrInputOutputOptions
+                {
+                    A = new OnnxEdge(left),
+                    B = new OnnxEdge(right),
+                    C = new OnnxEdge(output),
+                }));
         }
     }
 
