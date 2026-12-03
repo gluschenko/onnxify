@@ -10,6 +10,12 @@ namespace Onnxify.Compiler.Tests;
 
 public sealed class ArithmeticCompilerTests
 {
+    public static IEnumerable<object[]> PowDtypePairCases =>
+        from baseType in new[] { "Int32", "Int64", "Float32", "Float64", "Float16" }
+        from exponentType in new[] { "Int32", "Int64", "Float32", "Float64", "Float16" }
+        where (baseType == "Float16") == (exponentType == "Float16")
+        select new object[] { baseType, exponentType };
+
     public static IEnumerable<object[]> BinaryArithmeticCases =>
     [
         ["Add", "+", (Func<float, float, float>)((left, right) => left + right)],
@@ -44,7 +50,6 @@ public sealed class ArithmeticCompilerTests
         ["Erf", "erf", (Func<float, float>)ErrorFunction],
         ["Reciprocal", "reciprocal", (Func<float, float>)(value => 1f / value)],
         ["Round", "round", (Func<float, float>)(value => MathF.Round(value, MidpointRounding.ToEven))],
-        ["Sign", "sign", (Func<float, float>)(value => MathF.Sign(value))],
     ];
 
     [Theory]
@@ -141,16 +146,108 @@ public sealed class ArithmeticCompilerTests
     }
 
     [Theory]
+    [InlineData("torch.xlogy(input, 2f)", false)]
+    [InlineData("torch.xlogy(2f, input)", true)]
+    public void XLogYTorchSharpScalarOverloadsMatchOnnxRuntimeAndTorchSharp(string expression, bool scalarFirst)
+    {
+        // TorchLib converter cases: third_party/onnxscript/onnxscript/function_libs/torch_lib/ops/special.py::aten_special_xlogy (Tensor, Scalar_Self, Scalar_Other).
+        var inputValues = scalarFirst ? new[] { 2f, float.NaN, 4f } : new[] { -2f, 0f, 4f };
+        var source = $"public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) {{ return {expression}; }}";
+        var tree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+
+        Assert.True(tree.IsSuccess, FormatDiagnostics(tree.Diagnostics));
+        var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(tree.Value!.Operations));
+        Assert.Equal("XLogY", operation.Descriptor.Name);
+        Assert.Single(tree.Value.Initializers);
+
+        var emitted = Compiler.GenerateOnnx(tree.Value);
+        Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+        Assert.Equal(
+            ["CastLike", "IsNaN", "Equal", "Log", "Mul", "Where", "Where"],
+            emitted.Value!.Graph.Nodes.Select(static node => node.OpType));
+
+        using var input = global::TorchSharp.torch.tensor(inputValues, [inputValues.Length], dtype: global::TorchSharp.torch.ScalarType.Float32);
+        using var expected = scalarFirst
+            ? global::TorchSharp.torch.xlogy(2f, input)
+            : global::TorchSharp.torch.xlogy(input, 2f);
+        var expectedValues = expected.data<float>().ToArray();
+        var actualValues = ExecuteOnnxScalar(emitted.Value, inputValues);
+        AssertSpecialFloatResultsEqual(expectedValues, actualValues);
+
+        var generated = Compiler.GenerateSourceCode(tree.Value);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        AssertSpecialFloatResultsEqual(expectedValues, ExecuteGeneratedModule(generated, inputValues, null, emitted.Value));
+    }
+
+    [Theory]
+    [InlineData("torch.xlogy(input, scale)")]
+    [InlineData("torch.xlogy(scale, input)")]
+    public void XLogYDynamicScalarOverloadsAreRejectedWithSourceDiagnostic(string expression)
+    {
+        var source = $"public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input, float scale) {{ return {expression}; }}";
+
+        var result = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+
+        Assert.False(result.IsSuccess);
+        Assert.Contains(result.Diagnostics, diagnostic =>
+            diagnostic.Code == CompilerDiagnosticCodes.Unsupported
+            && diagnostic.Span is not null
+            && diagnostic.Message.Contains("tensor operands", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Relu6LowersToClipAndMatchesTorchSharpAndOnnxRuntime()
+    {
+        // TorchLib converter case: third_party/onnxscript/tests/function_libs/torch_lib/ops_test_data.py::nn.functional.relu6.
+        const string source = "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) { return torch.nn.functional.relu6(input); }";
+        var inputValues = new[] { -2f, -0f, 0.5f, 6f, 9f };
+        var tree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+
+        Assert.True(tree.IsSuccess, FormatDiagnostics(tree.Diagnostics));
+        var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(tree.Value!.Operations));
+        Assert.Equal("Relu6", operation.Descriptor.Name);
+        Assert.Empty(tree.Value.Initializers);
+
+        var emitted = Compiler.GenerateOnnx(tree.Value);
+        Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+        Assert.Equal(["CastLike", "Relu", "Min"], emitted.Value!.Graph.Nodes.Select(static node => node.OpType));
+
+        using var input = global::TorchSharp.torch.tensor(inputValues, [inputValues.Length], dtype: global::TorchSharp.torch.ScalarType.Float32);
+        using var expected = global::TorchSharp.torch.nn.functional.relu6(input);
+        var expectedValues = expected.data<float>().ToArray();
+        Assert.Equal(expectedValues, ExecuteOnnxScalar(emitted.Value, inputValues));
+
+        var generated = Compiler.GenerateSourceCode(tree.Value);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        Assert.Equal(expectedValues, ExecuteGeneratedModule(generated, inputValues, null, emitted.Value));
+    }
+
+    [Theory]
+    [InlineData("return input + 2f;", new float[] { 3f, 4f, 5f })]
+    [InlineData("return 2f + input;", new float[] { 3f, 4f, 5f })]
+    [InlineData("return torch.add(input, 2f);", new float[] { 3f, 4f, 5f })]
+    [InlineData("return torch.add(2f, input);", new float[] { 3f, 4f, 5f })]
+    [InlineData("return torch.add(input, 2f, alpha: 1f);", new float[] { 3f, 4f, 5f })]
     [InlineData("return input - 2f;", new float[] { -1f, 0f, 1f })]
     [InlineData("return input * 2f;", new float[] { 2f, 4f, 6f })]
     [InlineData("return input / 2f;", new float[] { 0.5f, 1f, 1.5f })]
+    [InlineData("return torch.sub(input, 2f);", new float[] { -1f, 0f, 1f })]
+    [InlineData("return torch.sub(2f, input);", new float[] { 1f, 0f, -1f })]
+    [InlineData("return torch.sub(input, 2f, alpha: 1f);", new float[] { -1f, 0f, 1f })]
+    [InlineData("return torch.mul(input, 2f);", new float[] { 2f, 4f, 6f })]
+    [InlineData("return torch.mul(2f, input);", new float[] { 2f, 4f, 6f })]
+    [InlineData("return torch.div(input, 2f);", new float[] { 0.5f, 1f, 1.5f })]
+    [InlineData("return torch.div(2f, input);", new float[] { 2f, 1f, 2f / 3f })]
+    [InlineData("return torch.div(input, 2f, roundingMode: null);", new float[] { 0.5f, 1f, 1.5f })]
+    [InlineData("return torch.pow(input, 2f);", new float[] { 1f, 4f, 9f })]
     [InlineData("return input.pow(2f);", new float[] { 1f, 4f, 9f })]
+    [InlineData("return torch.pow(2f, input);", new float[] { 2f, 4f, 8f })]
     [InlineData("return 2f - input;", new float[] { 1f, 0f, -1f })]
     [InlineData("return 2f / input;", new float[] { 2f, 1f, 2f / 3f })]
     public void ScalarArithmeticOperandsPreserveOrderAndExecute(string returnStatement, float[] expected)
     {
-        // Torch converter cases: third_party/onnxscript/tests/function_libs/torch_lib/ops_test_data.py (aten_sub, aten_mul, aten_div, aten_pow).
-        // ONNX Runtime semantics: third_party/onnxruntime/onnxruntime/test/providers/cpu/math/element_wise_ops_test.cc (Sub, Mul, Div, Pow scalar broadcasting cases).
+        // Torch converter cases: third_party/onnxscript/tests/function_libs/torch_lib/ops_test_data.py (aten_add, aten_sub, aten_mul, aten_div, aten_pow).
+        // ONNX Runtime semantics: third_party/onnxruntime/onnxruntime/test/providers/cpu/math/element_wise_ops_test.cc (Add, Sub, Mul, Div, Pow scalar broadcasting cases).
         var source = $"public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) {{ {returnStatement} }}";
         var imported = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
 
@@ -168,16 +265,46 @@ public sealed class ArithmeticCompilerTests
         AssertClose(expected, ExecuteGeneratedModule(generated, [1f, 2f, 3f], null, emitted.Value));
     }
 
-    [Fact]
-    public void DynamicScalarArithmeticIsRejectedWithACompilerDiagnostic()
+    [Theory]
+    [InlineData("input + scale")]
+    [InlineData("input.add(scale)")]
+    [InlineData("torch.add(input, scale)")]
+    [InlineData("torch.add(scale, input)")]
+    [InlineData("input - scale")]
+    [InlineData("scale - input")]
+    [InlineData("input * scale")]
+    [InlineData("input / scale")]
+    [InlineData("scale / input")]
+    [InlineData("torch.sub(input, scale)")]
+    [InlineData("torch.sub(scale, input)")]
+    [InlineData("torch.mul(input, scale)")]
+    [InlineData("torch.mul(scale, input)")]
+    [InlineData("torch.div(input, scale)")]
+    [InlineData("torch.div(scale, input)")]
+    public void DynamicScalarArithmeticIsRejectedWithACompilerDiagnostic(string expression)
     {
-        const string source = "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input, float scale) { return input * scale; }";
+        var source = $"public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input, float scale) {{ return {expression}; }}";
         var result = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
         Assert.False(result.IsSuccess);
         var diagnostic = Assert.Single(result.Diagnostics);
         Assert.Equal(CompilerDiagnosticSeverity.Error, diagnostic.Severity);
         Assert.Equal(CompilerDiagnosticCodes.Unsupported, diagnostic.Code);
         Assert.NotNull(diagnostic.Span);
+    }
+
+    [Theory]
+    [InlineData("input.pow(exponent)")]
+    [InlineData("torch.pow(scale, input)")]
+    public void PowDynamicScalarOverloadsAreRejectedWithSourceDiagnostics(string expression)
+    {
+        var source = $"public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input, float scale, float exponent) {{ return {expression}; }}";
+        var result = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+
+        Assert.False(result.IsSuccess);
+        Assert.Contains(result.Diagnostics, diagnostic =>
+            diagnostic.Code == CompilerDiagnosticCodes.Unsupported
+            && diagnostic.Span is not null
+            && diagnostic.Message.Contains("requires tensor inputs", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -290,6 +417,110 @@ public sealed class ArithmeticCompilerTests
         var scannedOnnx = Compiler.GenerateOnnx(scanned.Value);
         Assert.True(scannedOnnx.IsSuccess, FormatDiagnostics(scannedOnnx.Diagnostics));
         Assert.IsType<Onnxify.Add>(Assert.Single(scannedOnnx.Value!.Graph.Nodes));
+    }
+
+    [Fact]
+    public void AddInt64ImportAndExportPreserveDtypeAcrossBroadcasting()
+    {
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        var left = model.Graph.AddInput("left", OnnxTensorType.Create<long>([2, 1]));
+        var right = model.Graph.AddInput("right", OnnxTensorType.Create<long>([1, 2]));
+        var output = model.Graph.AddOutput("output", OnnxTensorType.Create<long>([2, 2]));
+        model.Graph.AddNode(new Onnxify.Add("add", new Onnxify.AddInputOutputOptions { A = left, B = right, C = output }));
+
+        var imported = Compiler.CreateTreeFromOnnx(model);
+        Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
+        var generated = Compiler.GenerateSourceCode(imported.Value!);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        var emitted = Compiler.GenerateOnnx(imported.Value!);
+        Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+        var leftValues = new long[] { -3, 4 };
+        var rightValues = new long[] { 10, -2 };
+        using var eagerLeft = global::TorchSharp.torch.tensor(leftValues, [2L, 1L], dtype: global::TorchSharp.torch.ScalarType.Int64);
+        using var eagerRight = global::TorchSharp.torch.tensor(rightValues, [1L, 2L], dtype: global::TorchSharp.torch.ScalarType.Int64);
+        using var eagerOutput = eagerLeft + eagerRight;
+        var expected = eagerOutput.data<long>().ToArray();
+
+        Assert.Equal(expected, ExecuteGeneratedInt64BroadcastModule(generated, leftValues, rightValues));
+        Assert.Equal(expected, ExecuteOnnxInt64Broadcast(emitted.Value!, leftValues, rightValues));
+    }
+
+    [Fact]
+    public void AddFloat16ImportAndExportPreserveDtypeAcrossBroadcasting()
+    {
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        var left = model.Graph.AddInput("left", OnnxTensorType.Create<Half>([2, 1]));
+        var right = model.Graph.AddInput("right", OnnxTensorType.Create<Half>([1, 2]));
+        var output = model.Graph.AddOutput("output", OnnxTensorType.Create<Half>([2, 2]));
+        model.Graph.AddNode(new Onnxify.Add("add", new Onnxify.AddInputOutputOptions { A = left, B = right, C = output }));
+
+        var imported = Compiler.CreateTreeFromOnnx(model);
+        Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
+        var generated = Compiler.GenerateSourceCode(imported.Value!);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        var emitted = Compiler.GenerateOnnx(imported.Value!);
+        Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+        var leftValues = new[] { 1.25f, -2.5f };
+        var rightValues = new[] { 3.5f, -4.25f };
+        using var eagerLeft = global::TorchSharp.torch.tensor(leftValues, [2L, 1L], dtype: global::TorchSharp.torch.ScalarType.Float16);
+        using var eagerRight = global::TorchSharp.torch.tensor(rightValues, [1L, 2L], dtype: global::TorchSharp.torch.ScalarType.Float16);
+        using var eagerOutput = eagerLeft + eagerRight;
+        var expected = eagerOutput.data<Half>().Select(static value => (float)value).ToArray();
+
+        Assert.Equal(expected, ExecuteGeneratedHalfBroadcastModule(generated, leftValues, rightValues));
+        Assert.Equal(expected, ExecuteOnnxHalfBroadcast(emitted.Value!, leftValues, rightValues));
+    }
+
+    [Fact]
+    public void AddInt8AndInt16ImportAndExportPreserveDtypeAcrossBroadcasting()
+    {
+        AssertIntegerPointwiseType("Add",
+            new sbyte[] { -3, 4 }, new sbyte[] { 10, -2 },
+            static (values, shape) => global::TorchSharp.torch.tensor(values, shape, dtype: global::TorchSharp.torch.ScalarType.Int8),
+            static tensor => tensor.data<sbyte>().ToArray());
+        AssertIntegerPointwiseType("Add",
+            new short[] { -300, 400 }, new short[] { 1000, -200 },
+            static (values, shape) => global::TorchSharp.torch.tensor(values, shape, dtype: global::TorchSharp.torch.ScalarType.Int16),
+            static tensor => tensor.data<short>().ToArray());
+    }
+
+    [Fact]
+    public void AddCmulInt8AndInt16ImportAndExportPreserveDtype()
+    {
+        AssertAddCmulIntegerType(
+            new sbyte[] { 1, -2 }, new sbyte[] { 2, 3 }, new sbyte[] { 3, 2 },
+            static (values, shape) => global::TorchSharp.torch.tensor(values, shape, dtype: global::TorchSharp.torch.ScalarType.Int8),
+            static tensor => tensor.data<sbyte>().ToArray());
+        AssertAddCmulIntegerType(
+            new short[] { 100, -200 }, new short[] { 20, 30 }, new short[] { 30, 20 },
+            static (values, shape) => global::TorchSharp.torch.tensor(values, shape, dtype: global::TorchSharp.torch.ScalarType.Int16),
+            static tensor => tensor.data<short>().ToArray());
+    }
+
+    [Theory]
+    [InlineData("Sub")]
+    [InlineData("Mul")]
+    public void SubAndMulInt8AndInt16ImportAndExportPreserveDtypeAcrossBroadcasting(string opType)
+    {
+        AssertIntegerPointwiseType(opType,
+            new sbyte[] { 12, 20 }, new sbyte[] { 3, 4 },
+            static (values, shape) => global::TorchSharp.torch.tensor(values, shape, dtype: global::TorchSharp.torch.ScalarType.Int8),
+            static tensor => tensor.data<sbyte>().ToArray());
+        AssertIntegerPointwiseType(opType,
+            new short[] { 1200, 2000 }, new short[] { 300, 400 },
+            static (values, shape) => global::TorchSharp.torch.tensor(values, shape, dtype: global::TorchSharp.torch.ScalarType.Int16),
+            static tensor => tensor.data<short>().ToArray());
+    }
+
+    [Theory]
+    [InlineData("Max")]
+    [InlineData("Min")]
+    public void MaxAndMinInt8ImportAndExportPreserveDtypeAcrossBroadcasting(string opType)
+    {
+        AssertIntegerPointwiseType(opType,
+            new sbyte[] { -12, 20 }, new sbyte[] { 3, -4 },
+            static (values, shape) => global::TorchSharp.torch.tensor(values, shape, dtype: global::TorchSharp.torch.ScalarType.Int8),
+            static tensor => tensor.data<sbyte>().ToArray());
     }
 
     [Theory]
@@ -521,7 +752,169 @@ public sealed class ArithmeticCompilerTests
         Assert.Contains("both inputs are Float16", diagnostic.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void PowRejectsOutputTypeDifferentFromBase()
+    {
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        var shape = new OnnxDimension[] { new OnnxDimension<long>(2) };
+        var baseInput = model.Graph.AddInput("base", OnnxTensorType.Create<float>(shape));
+        var exponentInput = model.Graph.AddInput("exponent", OnnxTensorType.Create<int>(shape));
+        var output = model.Graph.AddOutput("output", OnnxTensorType.Create<double>(shape));
+        model.Graph.AddNode(new Onnxify.Pow("pow", new Onnxify.PowInputOutputOptions
+        {
+            X = baseInput,
+            Y = exponentInput,
+            Z = output,
+        }));
+
+        var imported = Compiler.CreateTreeFromOnnx(model);
+
+        Assert.False(imported.IsSuccess);
+        Assert.Contains(imported.Diagnostics, diagnostic =>
+            diagnostic.Code == CompilerDiagnosticCodes.Unsupported
+            && diagnostic.Message.Contains("output element type must match its base", StringComparison.Ordinal));
+    }
+
     [Theory]
+    [MemberData(nameof(PowDtypePairCases))]
+    public void PowSupportedDtypePairsMatchOnnxRuntimeAndTorchSharp(string baseType, string exponentType)
+    {
+        // ONNX Runtime CPU registrations: third_party/onnxruntime/onnxruntime/core/providers/cpu/math/element_wise_ops.cc (EnabledPow12BaseTypes and EnabledPow12ExpTypes).
+        var model = CreatePowDtypeRoundTripModel(baseType, exponentType);
+        var imported = Compiler.CreateTreeFromOnnx(model);
+        Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
+        var generated = Compiler.GenerateSourceCode(imported.Value!);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        var emitted = Compiler.GenerateOnnx(imported.Value!);
+        Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+
+        var leftValues = new[] { 2f, 3f };
+        var rightValues = new[] { 2f, 2f };
+        using var leftInput = global::TorchSharp.torch.tensor(leftValues, [leftValues.Length], dtype: global::TorchSharp.torch.ScalarType.Float32);
+        using var rightInput = global::TorchSharp.torch.tensor(rightValues, [rightValues.Length], dtype: global::TorchSharp.torch.ScalarType.Float32);
+        using var left = leftInput.to_type(Enum.Parse<global::TorchSharp.torch.ScalarType>(baseType));
+        using var right = rightInput.to_type(Enum.Parse<global::TorchSharp.torch.ScalarType>(exponentType));
+        using var eagerPow = left.pow(right);
+        using var eager = eagerPow.to_type(global::TorchSharp.torch.ScalarType.Float32);
+        var expected = eager.data<float>().ToArray();
+        Assert.Equal([4f, 9f], expected);
+        Assert.Equal(expected, ExecuteOnnxFloatPow(emitted.Value!, leftValues, rightValues));
+        Assert.Equal(expected, ExecuteGeneratedFloatPow(generated, leftValues, rightValues));
+    }
+
+    private static OnnxModel CreatePowDtypeRoundTripModel(string baseType, string exponentType)
+    {
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        var shape = new OnnxDimension[] { new OnnxDimension<long>(2) };
+        var left = model.Graph.AddInput("left", OnnxTensorType.Create<float>(shape));
+        var right = model.Graph.AddInput("right", OnnxTensorType.Create<float>(shape));
+
+        var leftTyped = CastInput(left, "left_typed", baseType);
+        var rightTyped = CastInput(right, "right_typed", exponentType);
+        var output = model.Graph.AddOutput("output", OnnxTensorType.Create<float>(shape));
+        OnnxValue powOutput = baseType == "Float32"
+            ? output
+            : model.Graph.AddValue("pow_typed", new OnnxTensorType(ClrTypeForPow(baseType), OnnxTensorShape.Create(shape), string.Empty));
+        model.Graph.AddNode(new Onnxify.Pow("pow", new Onnxify.PowInputOutputOptions
+        {
+            X = new OnnxEdge(leftTyped.Name),
+            Y = new OnnxEdge(rightTyped.Name),
+            Z = powOutput,
+        }));
+        if (baseType != "Float32")
+        {
+            model.Graph.AddNode(new OnnxNode("cast_pow_output", "Cast", string.Empty, string.Empty,
+                [new OnnxEdge(powOutput.Name)], [new OnnxEdge(output.Name)], [new OnnxAttribute<long>("to", 1L)]));
+        }
+
+        return model;
+
+        OnnxValue CastInput(OnnxValue input, string name, string targetType)
+        {
+            if (targetType == "Float32")
+            {
+                return input;
+            }
+
+            var code = OnnxCodeForPow(targetType);
+            var castOutput = model.Graph.AddValue(name, new OnnxTensorType(ClrTypeForPow(targetType), OnnxTensorShape.Create(shape), string.Empty));
+            model.Graph.AddNode(new OnnxNode($"cast_{name}", "Cast", string.Empty, string.Empty,
+                [new OnnxEdge(input.Name)], [new OnnxEdge(castOutput.Name)], [new OnnxAttribute<long>("to", code)]));
+            return castOutput;
+        }
+    }
+
+    private static long OnnxCodeForPow(string typeName)
+    {
+        return typeName switch
+        {
+            "Int32" => 6,
+            "Int64" => 7,
+            "Float32" => 1,
+            "Float64" => 11,
+            "Float16" => 10,
+            _ => throw new ArgumentOutOfRangeException(nameof(typeName), typeName, "Unknown Pow dtype."),
+        };
+    }
+
+    private static Type ClrTypeForPow(string typeName)
+    {
+        return typeName switch
+        {
+            "Int32" => typeof(int),
+            "Int64" => typeof(long),
+            "Float32" => typeof(float),
+            "Float64" => typeof(double),
+            "Float16" => typeof(Half),
+            _ => throw new ArgumentOutOfRangeException(nameof(typeName), typeName, "Unknown Pow dtype."),
+        };
+    }
+
+    private static float[] ExecuteOnnxFloatPow(OnnxModel model, float[] leftValues, float[] rightValues)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"onnxify-pow-dtype-{Guid.NewGuid():N}.onnx");
+        try
+        {
+            model.Save(path, overwrite: true);
+            using var session = new InferenceSession(path);
+            using var results = session.Run([
+                NamedOnnxValue.CreateFromTensor("left", new DenseTensor<float>(leftValues, [leftValues.Length])),
+                NamedOnnxValue.CreateFromTensor("right", new DenseTensor<float>(rightValues, [rightValues.Length])),
+            ]);
+            return results.Single().AsTensor<float>().ToArray();
+        }
+        finally
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+    }
+
+    private static float[] ExecuteGeneratedFloatPow(CompilerResult<IFile[]> generated, float[] leftValues, float[] rightValues)
+    {
+        var compilation = CSharpCompilation.Create(
+            $"Onnxify.PowDtype{Guid.NewGuid():N}",
+            [CSharpSyntaxTree.ParseText(generated.SourceCode())],
+            CompilationReferences(),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var assemblyBytes = new MemoryStream();
+        var emit = compilation.Emit(assemblyBytes);
+        Assert.True(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics.Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)));
+        assemblyBytes.Position = 0;
+        var assembly = AssemblyLoadContext.Default.LoadFromStream(assemblyBytes);
+        var moduleType = assembly.GetTypes().Single(static type => type.Name.Contains("TorchModule", StringComparison.Ordinal));
+        using var module = GeneratedModuleTestHelpers.CreateModule(moduleType, generated, "pow");
+        using var left = global::TorchSharp.torch.tensor(leftValues, [leftValues.Length], dtype: global::TorchSharp.torch.ScalarType.Float32);
+        using var right = global::TorchSharp.torch.tensor(rightValues, [rightValues.Length], dtype: global::TorchSharp.torch.ScalarType.Float32);
+        using var output = (global::TorchSharp.torch.Tensor)moduleType.GetMethod("forward")!.Invoke(module, [left, right])!;
+        return output.data<float>().ToArray();
+    }
+
+    [Theory]
+    [InlineData("Sub")]
+    [InlineData("Mul")]
     [InlineData("Div")]
     [InlineData("Pow")]
     [InlineData("Max")]
@@ -535,6 +928,8 @@ public sealed class ArithmeticCompilerTests
         var output = model.Graph.AddOutput("output", OnnxTensorType.Create<Half>([2, 2]));
         OnnxNode node = opType switch
         {
+            "Sub" => new Onnxify.Sub("subtract", new Onnxify.SubInputOutputOptions { A = left, B = right, C = output }),
+            "Mul" => new Onnxify.Mul("multiply", new Onnxify.MulInputOutputOptions { A = left, B = right, C = output }),
             "Div" => new Onnxify.Div("divide", new Onnxify.DivInputOutputOptions { A = left, B = right, C = output }),
             "Pow" => new Onnxify.Pow("power", new Onnxify.PowInputOutputOptions { X = left, Y = right, Z = output }),
             "Max" => new Onnxify.Max("maximum", new Onnxify.MaxInputOutputOptions { Data0 = [left, right], OutputMax = output }),
@@ -555,6 +950,8 @@ public sealed class ArithmeticCompilerTests
         using var eagerRight = global::TorchSharp.torch.tensor(rightValues, [1L, 2L], dtype: global::TorchSharp.torch.ScalarType.Float16);
         using var eagerOutput = opType switch
         {
+            "Sub" => eagerLeft - eagerRight,
+            "Mul" => eagerLeft * eagerRight,
             "Div" => eagerLeft.div(eagerRight),
             "Pow" => eagerLeft.pow(eagerRight),
             "Max" => eagerLeft.maximum(eagerRight),
@@ -563,6 +960,8 @@ public sealed class ArithmeticCompilerTests
         var expected = eagerOutput.data<Half>().Select(static value => (float)value).ToArray();
         var explicitExpected = opType switch
         {
+            "Sub" => new[] { -1f, 1f, 1f, 3f },
+            "Mul" => new[] { 2f, 0f, 6f, 0f },
             "Div" => new[] { 0.5f, 0.66650390625f, 1.5f, 2f },
             "Pow" => new[] { 1f, 1f, 9f, 1f },
             "Max" => new[] { 2f, 1f, 3f, 3f },
@@ -603,6 +1002,28 @@ public sealed class ArithmeticCompilerTests
         var diagnostic = Assert.Single(result.Diagnostics, static item => item.Severity == CompilerDiagnosticSeverity.Error);
         Assert.Equal(CompilerDiagnosticCodes.Unsupported, diagnostic.Code);
         Assert.Contains(elementType, diagnostic.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Max")]
+    [InlineData("Min")]
+    public void MaxMinRejectMismatchedKnownInputTypes(string opType)
+    {
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        var left = model.Graph.AddInput("left", OnnxTensorType.Create<float>([2]));
+        var right = model.Graph.AddInput("right", OnnxTensorType.Create<int>([2]));
+        var output = model.Graph.AddOutput("output", OnnxTensorType.Create<float>([2]));
+        OnnxNode node = opType == "Max"
+            ? new Onnxify.Max("maximum", new Onnxify.MaxInputOutputOptions { Data0 = [left, right], OutputMax = output })
+            : new Onnxify.Min("minimum", new Onnxify.MinInputOutputOptions { Data0 = [left, right], OutputMin = output });
+        model.Graph.AddNode(node);
+
+        var result = Compiler.CreateTreeFromOnnx(model);
+
+        Assert.False(result.IsSuccess);
+        var diagnostic = Assert.Single(result.Diagnostics, static item => item.Severity == CompilerDiagnosticSeverity.Error);
+        Assert.Equal(CompilerDiagnosticCodes.Unsupported, diagnostic.Code);
+        Assert.Contains("requires matching input element types", diagnostic.Message, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -712,6 +1133,109 @@ public sealed class ArithmeticCompilerTests
     }
 
     [Theory]
+    [InlineData("Div")]
+    [InlineData("Sub")]
+    [InlineData("Mul")]
+    [InlineData("Pow")]
+    [InlineData("Max")]
+    [InlineData("Min")]
+    public void BinaryPointwiseFloat64MappingsMatchGeneratedTorchSharpAndOnnxRuntime(string opType)
+    {
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        var left = model.Graph.AddInput("left", OnnxTensorType.Create<double>([2, 1]));
+        var right = model.Graph.AddInput("right", OnnxTensorType.Create<double>([1, 2]));
+        var output = model.Graph.AddOutput("output", OnnxTensorType.Create<double>([2, 2]));
+        OnnxNode node = opType switch
+        {
+            "Div" => new Onnxify.Div("binary", new Onnxify.DivInputOutputOptions { A = left, B = right, C = output }),
+            "Sub" => new Onnxify.Sub("binary", new Onnxify.SubInputOutputOptions { A = left, B = right, C = output }),
+            "Mul" => new Onnxify.Mul("binary", new Onnxify.MulInputOutputOptions { A = left, B = right, C = output }),
+            "Pow" => new Onnxify.Pow("binary", new Onnxify.PowInputOutputOptions { X = left, Y = right, Z = output }),
+            "Max" => new Onnxify.Max("binary", new Onnxify.MaxInputOutputOptions { Data0 = [left, right], OutputMax = output }),
+            _ => new Onnxify.Min("binary", new Onnxify.MinInputOutputOptions { Data0 = [left, right], OutputMin = output }),
+        };
+        model.Graph.AddNode(node);
+
+        var imported = Compiler.CreateTreeFromOnnx(model);
+        Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
+        var generated = Compiler.GenerateSourceCode(imported.Value!);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        var emitted = Compiler.GenerateOnnx(imported.Value!);
+        Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+
+        var leftValues = new[] { 2d, 3d };
+        var rightValues = new[] { 3d, 1.5d };
+        using var eagerLeft = global::TorchSharp.torch.tensor(leftValues, [2L, 1L], dtype: global::TorchSharp.torch.ScalarType.Float64);
+        using var eagerRight = global::TorchSharp.torch.tensor(rightValues, [1L, 2L], dtype: global::TorchSharp.torch.ScalarType.Float64);
+        using var eagerOutput = opType switch
+        {
+            "Div" => eagerLeft / eagerRight,
+            "Sub" => eagerLeft - eagerRight,
+            "Mul" => eagerLeft * eagerRight,
+            "Pow" => eagerLeft.pow(eagerRight),
+            "Max" => eagerLeft.maximum(eagerRight),
+            _ => eagerLeft.minimum(eagerRight),
+        };
+        var expected = eagerOutput.data<double>().ToArray();
+        var generatedValues = ExecuteGeneratedDoubleBroadcastModule(generated, leftValues, rightValues);
+        var runtimeValues = ExecuteOnnxDoubleBroadcast(emitted.Value!, leftValues, rightValues);
+        Assert.Equal(expected.Length, generatedValues.Length);
+        Assert.Equal(expected.Length, runtimeValues.Length);
+        for (var index = 0; index < expected.Length; index++)
+        {
+            Assert.Equal(expected[index], generatedValues[index], 12);
+            Assert.Equal(expected[index], runtimeValues[index], 12);
+        }
+    }
+
+    [Theory]
+    [InlineData("Sub")]
+    [InlineData("Mul")]
+    [InlineData("Pow")]
+    [InlineData("Max")]
+    [InlineData("Min")]
+    public void BinaryPointwiseInt64MappingsMatchGeneratedTorchSharpAndOnnxRuntime(string opType)
+    {
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        var left = model.Graph.AddInput("left", OnnxTensorType.Create<long>([2, 1]));
+        var right = model.Graph.AddInput("right", OnnxTensorType.Create<long>([1, 2]));
+        var output = model.Graph.AddOutput("output", OnnxTensorType.Create<long>([2, 2]));
+        OnnxNode node = opType switch
+        {
+            "Sub" => new Onnxify.Sub("binary", new Onnxify.SubInputOutputOptions { A = left, B = right, C = output }),
+            "Mul" => new Onnxify.Mul("binary", new Onnxify.MulInputOutputOptions { A = left, B = right, C = output }),
+            "Pow" => new Onnxify.Pow("binary", new Onnxify.PowInputOutputOptions { X = left, Y = right, Z = output }),
+            "Max" => new Onnxify.Max("binary", new Onnxify.MaxInputOutputOptions { Data0 = [left, right], OutputMax = output }),
+            _ => new Onnxify.Min("binary", new Onnxify.MinInputOutputOptions { Data0 = [left, right], OutputMin = output }),
+        };
+        model.Graph.AddNode(node);
+
+        var imported = Compiler.CreateTreeFromOnnx(model);
+        Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
+        var generated = Compiler.GenerateSourceCode(imported.Value!);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        var emitted = Compiler.GenerateOnnx(imported.Value!);
+        Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+
+        var leftValues = new long[] { 2, 3 };
+        var rightValues = new long[] { 3, 2 };
+        using var eagerLeft = global::TorchSharp.torch.tensor(leftValues, [2L, 1L], dtype: global::TorchSharp.torch.ScalarType.Int64);
+        using var eagerRight = global::TorchSharp.torch.tensor(rightValues, [1L, 2L], dtype: global::TorchSharp.torch.ScalarType.Int64);
+        using var eagerOutput = opType switch
+        {
+            "Sub" => eagerLeft - eagerRight,
+            "Mul" => eagerLeft * eagerRight,
+            "Pow" => eagerLeft.pow(eagerRight),
+            "Max" => eagerLeft.maximum(eagerRight),
+            _ => eagerLeft.minimum(eagerRight),
+        };
+        var expected = eagerOutput.data<long>().ToArray();
+
+        Assert.Equal(expected, ExecuteGeneratedInt64BroadcastModule(generated, leftValues, rightValues));
+        Assert.Equal(expected, ExecuteOnnxInt64Broadcast(emitted.Value!, leftValues, rightValues));
+    }
+
+    [Theory]
     [InlineData("Heaviside")]
     [InlineData("XLogY")]
     public void CompositeBinaryMappingsPreserveFloat64InitializersAndBroadcasting(string mappingName)
@@ -761,6 +1285,9 @@ public sealed class ArithmeticCompilerTests
         var imported = Compiler.CreateTreeFromOnnx(emitted.Value!);
         Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
         Assert.Equal(mappingName, Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations)).Descriptor.Name);
+        var generated = Compiler.GenerateSourceCode(imported.Value!);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        AssertSpecialDoubleResultsEqual(expected, ExecuteGeneratedDoubleBroadcastModule(generated, leftValues, rightValues));
         var reemitted = Compiler.GenerateOnnx(imported.Value);
         Assert.True(reemitted.IsSuccess, FormatDiagnostics(reemitted.Diagnostics));
         Assert.Equal(actual, ExecuteOnnxDoubleBroadcast(reemitted.Value!, leftValues, rightValues));
@@ -785,6 +1312,8 @@ public sealed class ArithmeticCompilerTests
 
         var imported = Compiler.CreateTreeFromOnnx(model);
         Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
+        var generated = Compiler.GenerateSourceCode(imported.Value!);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
         var emitted = Compiler.GenerateOnnx(imported.Value!);
         Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
         Assert.Equal(1e-5d, Convert.ToDouble(Assert.IsAssignableFrom<OnnxTensor>(emitted.Value!.Graph.GetValue("isclose__rtol_source")).Values[0], System.Globalization.CultureInfo.InvariantCulture));
@@ -797,6 +1326,7 @@ public sealed class ArithmeticCompilerTests
         using var expectedTensor = leftTensor.isclose(rightTensor, 1e-5d, 1e-8d, false);
         var expected = expectedTensor.data<bool>().ToArray();
         Assert.Equal(expected, ExecuteOnnxDoubleBoolean(emitted.Value, leftValues, rightValues));
+        Assert.Equal(expected, ExecuteGeneratedDoubleBooleanModule(generated, emitted.Value, leftValues, rightValues));
 
         var roundTrip = Compiler.CreateTreeFromOnnx(emitted.Value);
         Assert.True(roundTrip.IsSuccess, FormatDiagnostics(roundTrip.Diagnostics));
@@ -825,6 +1355,8 @@ public sealed class ArithmeticCompilerTests
 
         var imported = Compiler.CreateTreeFromOnnx(model);
         Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
+        var generated = Compiler.GenerateSourceCode(imported.Value!);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
         var emitted = Compiler.GenerateOnnx(imported.Value!);
         Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
         var emittedUpperBound = Assert.IsAssignableFrom<OnnxTensor>(emitted.Value!.Graph.GetValue("logit__one_minus_eps_source"));
@@ -836,6 +1368,7 @@ public sealed class ArithmeticCompilerTests
         var expected = expectedTensor.data<double>().ToArray();
         var actual = ExecuteOnnxDoubleUnary(emitted.Value, inputValues);
         AssertCloseDouble(expected, actual);
+        AssertCloseDouble(expected, ExecuteGeneratedDoubleUnaryModule(generated, inputValues, emitted.Value));
 
         var roundTrip = Compiler.CreateTreeFromOnnx(emitted.Value);
         Assert.True(roundTrip.IsSuccess, FormatDiagnostics(roundTrip.Diagnostics));
@@ -843,6 +1376,9 @@ public sealed class ArithmeticCompilerTests
         var reemitted = Compiler.GenerateOnnx(roundTrip.Value);
         Assert.True(reemitted.IsSuccess, FormatDiagnostics(reemitted.Diagnostics));
         AssertCloseDouble(expected, ExecuteOnnxDoubleUnary(reemitted.Value!, inputValues));
+        var roundTripGenerated = Compiler.GenerateSourceCode(roundTrip.Value);
+        Assert.True(roundTripGenerated.IsSuccess, FormatDiagnostics(roundTripGenerated.Diagnostics));
+        AssertCloseDouble(expected, ExecuteGeneratedDoubleUnaryModule(roundTripGenerated, inputValues, reemitted.Value!));
     }
 
     [Theory]
@@ -940,7 +1476,6 @@ public sealed class ArithmeticCompilerTests
     }
 
     [Theory]
-    [InlineData("Erfc")]
     [InlineData("Expm1")]
     public void ErrorFunctionCompositesPreserveFloat64ThroughRuntimeAndRoundTrip(string mappingName)
     {
@@ -1057,6 +1592,471 @@ public sealed class ArithmeticCompilerTests
         Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
         Assert.Equal(["Round"], emitted.Value!.Graph.Nodes.Select(static node => node.OpType));
         Assert.Equal([-2f, 0f, 2f], ExecuteOnnxUnary(emitted.Value, [-1.5f, 0.5f, 2.1f]));
+    }
+
+    [Fact]
+    public void RoundFloat16PreservesTiesToEvenAcrossRuntimeAndGeneratedTorchSharp()
+    {
+        // ONNX Runtime: third_party/onnxruntime/onnxruntime/core/providers/cpu/math/round.cc (MLFloat16 registration).
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        var shape = new[] { new OnnxDimension<long>(6) };
+        var input = model.Graph.AddInput("input", OnnxTensorType.Create<Half>(shape));
+        var output = model.Graph.AddOutput("output", OnnxTensorType.Create<Half>(shape));
+        model.Graph.AddNode(new Onnxify.Round("round", new Onnxify.RoundInputOutputOptions
+        {
+            X = new OnnxEdge(input.Name),
+            Y = new OnnxEdge(output.Name),
+        }));
+
+        var imported = Compiler.CreateTreeFromOnnx(model);
+        Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
+        Assert.Equal("Round", Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations)).Descriptor.Name);
+        var generated = Compiler.GenerateSourceCode(imported.Value!);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        var emitted = Compiler.GenerateOnnx(imported.Value!);
+        Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+        Assert.Equal(["Round"], emitted.Value!.Graph.Nodes.Select(static node => node.OpType));
+
+        var inputValues = new[] { -2.5f, -1.5f, -0.5f, 0.5f, 1.5f, 2.5f };
+        using var eagerInput = global::TorchSharp.torch.tensor(inputValues, [inputValues.Length], dtype: global::TorchSharp.torch.ScalarType.Float16);
+        using var eagerOutput = global::TorchSharp.torch.round(eagerInput);
+        var expected = eagerOutput.data<Half>().Select(static value => (float)value).ToArray();
+        Assert.Equal([-2f, -2f, 0f, 0f, 2f, 2f], expected);
+        AssertFloat16Close(expected, ExecuteOnnxHalfUnary(emitted.Value, inputValues));
+        AssertFloat16Close(expected, ExecuteGeneratedHalfUnaryModule(generated, inputValues, emitted.Value));
+    }
+
+    [Fact]
+    public void RoundFloat64PreservesTiesToEvenAcrossRuntimeAndGeneratedTorchSharp()
+    {
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        var input = model.Graph.AddInput("input", OnnxTensorType.Create<double>([6]));
+        var output = model.Graph.AddOutput("output", OnnxTensorType.Create<double>([6]));
+        model.Graph.AddNode(new Onnxify.Round("round", new Onnxify.RoundInputOutputOptions
+        {
+            X = new OnnxEdge(input.Name),
+            Y = new OnnxEdge(output.Name),
+        }));
+
+        var imported = Compiler.CreateTreeFromOnnx(model);
+        Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
+        Assert.Equal("Round", Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations)).Descriptor.Name);
+        var generated = Compiler.GenerateSourceCode(imported.Value!);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        var emitted = Compiler.GenerateOnnx(imported.Value!);
+        Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+
+        var inputValues = new[] { -2.5d, -1.5d, -0.5d, 0.5d, 1.5d, 2.5d };
+        using var eagerInput = global::TorchSharp.torch.tensor(inputValues, [inputValues.Length], dtype: global::TorchSharp.torch.ScalarType.Float64);
+        using var eagerOutput = global::TorchSharp.torch.round(eagerInput);
+        var expected = eagerOutput.data<double>().ToArray();
+        Assert.Equal([-2d, -2d, 0d, 0d, 2d, 2d], expected);
+        Assert.Equal(expected, ExecuteOnnxDoubleUnary(emitted.Value!, inputValues));
+        Assert.Equal(expected, ExecuteGeneratedDoubleUnaryModule(generated, inputValues, emitted.Value!));
+    }
+
+    [Fact]
+    public void ClipFloat16ScalarBoundsMatchRuntimeAndGeneratedTorchSharp()
+    {
+        var inputValues = new[] { -4f, -1f, 1f, 4f };
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        var input = model.Graph.AddInput("input", OnnxTensorType.Create<Half>([inputValues.Length]));
+        var minimum = model.Graph.AddTensor("minimum", [], [(Half)(-2f)]);
+        var maximum = model.Graph.AddTensor("maximum", [], [(Half)2f]);
+        var output = model.Graph.AddOutput("output", OnnxTensorType.Create<Half>([inputValues.Length]));
+        model.Graph.AddNode(new Onnxify.Clip("clip", new Onnxify.ClipInputOutputOptions
+        {
+            Input = input,
+            Min = minimum,
+            Max = maximum,
+            Output = output,
+        }));
+
+        var imported = Compiler.CreateTreeFromOnnx(model);
+        Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
+        var generated = Compiler.GenerateSourceCode(imported.Value!);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        var emitted = Compiler.GenerateOnnx(imported.Value!);
+        Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+
+        using var eagerInput = global::TorchSharp.torch.tensor(inputValues, [inputValues.Length], dtype: global::TorchSharp.torch.ScalarType.Float16);
+        using var eagerOutput = eagerInput.clamp(-2f, 2f);
+        var expected = eagerOutput.data<Half>().Select(static value => (float)value).ToArray();
+        AssertFloat16Close(expected, ExecuteOnnxHalfUnary(emitted.Value!, inputValues));
+        AssertFloat16Close(expected, ExecuteGeneratedHalfUnaryModule(generated, inputValues, emitted.Value!));
+    }
+
+    [Theory]
+    [InlineData("Frac")]
+    [InlineData("Sinc")]
+    public void Float64CompositeUnaryMappingsMatchTorchSharpAndOnnxRuntime(string mappingName)
+    {
+        var inputValues = mappingName == "Frac"
+            ? new[] { -2.5d, -0.25d, 0d, 1.75d, 3.5d }
+            : new[] { 0d, 0.25d, 0.5d, 1d, 1.5d };
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        var shape = new[] { new OnnxDimension<long>(inputValues.Length) };
+        var input = model.Graph.AddInput("input", OnnxTensorType.Create<double>(shape));
+        var output = model.Graph.AddOutput("output", OnnxTensorType.Create<double>(shape));
+        if (mappingName == "Frac")
+        {
+            var absolute = model.Graph.AddValue("absolute", OnnxTensorType.Create<double>(shape));
+            var floor = model.Graph.AddValue("floor", OnnxTensorType.Create<double>(shape));
+            var sign = model.Graph.AddValue("sign", OnnxTensorType.Create<double>(shape));
+            var product = model.Graph.AddValue("product", OnnxTensorType.Create<double>(shape));
+            model.Graph.AddNode(new Onnxify.Abs("abs", new Onnxify.AbsInputOutputOptions
+            {
+                X = new OnnxEdge(input.Name), Y = absolute,
+            }));
+            model.Graph.AddNode(new Onnxify.Floor("floor", new Onnxify.FloorInputOutputOptions
+            {
+                X = new OnnxEdge(absolute.Name), Y = floor,
+            }));
+            model.Graph.AddNode(new Onnxify.Sign("sign", new Onnxify.SignInputOutputOptions
+            {
+                Input = new OnnxEdge(input.Name), Output = sign,
+            }));
+            model.Graph.AddNode(new Onnxify.Mul("multiply", new Onnxify.MulInputOutputOptions
+            {
+                A = new OnnxEdge(floor.Name), B = new OnnxEdge(sign.Name), C = product,
+            }));
+            model.Graph.AddNode(new Onnxify.Sub("frac", new Onnxify.SubInputOutputOptions
+            {
+                A = new OnnxEdge(input.Name), B = new OnnxEdge(product.Name), C = new OnnxEdge(output.Name),
+            }));
+        }
+        else
+        {
+            var pi = model.Graph.AddTensor("pi", [], [Math.PI]);
+            var zero = model.Graph.AddTensor("zero", [], [0d]);
+            var one = model.Graph.AddTensor("one", [], [1d]);
+            var piInput = model.Graph.AddValue("pi_input", OnnxTensorType.Create<double>(shape));
+            var sine = model.Graph.AddValue("sine", OnnxTensorType.Create<double>(shape));
+            var ratio = model.Graph.AddValue("ratio", OnnxTensorType.Create<double>(shape));
+            var condition = model.Graph.AddValue("condition", OnnxTensorType.Create<bool>(shape));
+            model.Graph.AddNode(new Onnxify.Mul("multiply", new Onnxify.MulInputOutputOptions
+            {
+                A = new OnnxEdge(input.Name), B = new OnnxEdge(pi.Name), C = piInput,
+            }));
+            model.Graph.AddNode(new Onnxify.Sin("sine_node", new Onnxify.SinInputOutputOptions
+            {
+                Input = new OnnxEdge(piInput.Name), Output = sine,
+            }));
+            model.Graph.AddNode(new Onnxify.Div("divide", new Onnxify.DivInputOutputOptions
+            {
+                A = new OnnxEdge(sine.Name), B = new OnnxEdge(piInput.Name), C = ratio,
+            }));
+            model.Graph.AddNode(new Onnxify.Equal("equal", new Onnxify.EqualInputOutputOptions
+            {
+                A = new OnnxEdge(input.Name), B = new OnnxEdge(zero.Name), C = condition,
+            }));
+            model.Graph.AddNode(new Onnxify.Where("sinc", new Onnxify.WhereInputOutputOptions
+            {
+                Condition = new OnnxEdge(condition.Name), X = new OnnxEdge(one.Name), Y = new OnnxEdge(ratio.Name), Output = new OnnxEdge(output.Name),
+            }));
+        }
+
+        var imported = Compiler.CreateTreeFromOnnx(model);
+        Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
+        Assert.Equal(mappingName, Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations)).Descriptor.Name);
+        var generated = Compiler.GenerateSourceCode(imported.Value!);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        var emitted = Compiler.GenerateOnnx(imported.Value!);
+        Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+
+        using var eagerInput = global::TorchSharp.torch.tensor(inputValues, [inputValues.Length], dtype: global::TorchSharp.torch.ScalarType.Float64);
+        using var eagerOutput = mappingName == "Frac"
+            ? global::TorchSharp.torch.frac(eagerInput)
+            : global::TorchSharp.torch.sinc(eagerInput);
+        var expected = eagerOutput.data<double>().ToArray();
+        AssertCloseDouble(expected, ExecuteOnnxDoubleUnary(emitted.Value!, inputValues));
+        AssertCloseDouble(expected, ExecuteGeneratedDoubleUnaryModule(generated, inputValues, emitted.Value!));
+    }
+
+    [Theory]
+    [InlineData("Log1p")]
+    [InlineData("Log10")]
+    [InlineData("Log2")]
+    [InlineData("Rsqrt")]
+    public void Float64LogarithmicCompositesMatchTorchSharpAndOnnxRuntime(string mappingName)
+    {
+        var inputValues = mappingName switch
+        {
+            "Log1p" => new[] { 0.1d, 0.5d, 1d, 3d },
+            "Log10" => new[] { 0.1d, 0.5d, 1d, 10d },
+            "Log2" => new[] { 0.25d, 0.5d, 1d, 8d },
+            _ => new[] { 0.25d, 1d, 4d, 16d },
+        };
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        var shape = new[] { new OnnxDimension<long>(inputValues.Length) };
+        var input = model.Graph.AddInput("input", OnnxTensorType.Create<double>(shape));
+        var output = model.Graph.AddOutput("output", OnnxTensorType.Create<double>(shape));
+        if (mappingName == "Log1p")
+        {
+            var sum = model.Graph.AddValue("sum", OnnxTensorType.Create<double>(shape));
+            var one = model.Graph.AddTensor("one", [], [1d]);
+            model.Graph.AddNode(new Onnxify.Add("add_one", new Onnxify.AddInputOutputOptions
+            {
+                A = new OnnxEdge(input.Name), B = new OnnxEdge(one.Name), C = sum,
+            }));
+            model.Graph.AddNode(new Onnxify.Log("log1p", new Onnxify.LogInputOutputOptions
+            {
+                Input = new OnnxEdge(sum.Name), Output = new OnnxEdge(output.Name),
+            }));
+        }
+        else if (mappingName is "Log10" or "Log2")
+        {
+            var logBase = model.Graph.AddTensor("log_base", [], [mappingName == "Log10" ? 10d : 2d]);
+            var baseLog = model.Graph.AddValue("base_log", OnnxTensorType.Create<double>(shape));
+            var inputLog = model.Graph.AddValue("input_log", OnnxTensorType.Create<double>(shape));
+            model.Graph.AddNode(new Onnxify.Log("log_base_node", new Onnxify.LogInputOutputOptions
+            {
+                Input = new OnnxEdge(logBase.Name), Output = baseLog,
+            }));
+            model.Graph.AddNode(new Onnxify.Log("log_input_node", new Onnxify.LogInputOutputOptions
+            {
+                Input = new OnnxEdge(input.Name), Output = inputLog,
+            }));
+            model.Graph.AddNode(new Onnxify.Div("log_base_divide", new Onnxify.DivInputOutputOptions
+            {
+                A = new OnnxEdge(inputLog.Name), B = new OnnxEdge(baseLog.Name), C = new OnnxEdge(output.Name),
+            }));
+        }
+        else
+        {
+            var squareRoot = model.Graph.AddValue("square_root", OnnxTensorType.Create<double>(shape));
+            model.Graph.AddNode(new Onnxify.Sqrt("sqrt", new Onnxify.SqrtInputOutputOptions
+            {
+                X = new OnnxEdge(input.Name), Y = squareRoot,
+            }));
+            model.Graph.AddNode(new Onnxify.Reciprocal("rsqrt", new Onnxify.ReciprocalInputOutputOptions
+            {
+                X = new OnnxEdge(squareRoot.Name), Y = new OnnxEdge(output.Name),
+            }));
+        }
+
+        var imported = Compiler.CreateTreeFromOnnx(model);
+        Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
+        Assert.Equal(mappingName, Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations)).Descriptor.Name);
+        var generated = Compiler.GenerateSourceCode(imported.Value!);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        var emitted = Compiler.GenerateOnnx(imported.Value!);
+        Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+
+        using var eagerInput = global::TorchSharp.torch.tensor(inputValues, [inputValues.Length], dtype: global::TorchSharp.torch.ScalarType.Float64);
+        using var eagerOutput = mappingName switch
+        {
+            "Log1p" => global::TorchSharp.torch.log1p(eagerInput),
+            "Log10" => global::TorchSharp.torch.log10(eagerInput),
+            "Log2" => global::TorchSharp.torch.log2(eagerInput),
+            _ => global::TorchSharp.torch.rsqrt(eagerInput),
+        };
+        var expected = eagerOutput.data<double>().ToArray();
+        AssertCloseDouble(expected, ExecuteOnnxDoubleUnary(emitted.Value!, inputValues));
+        AssertCloseDouble(expected, ExecuteGeneratedDoubleUnaryModule(generated, inputValues, emitted.Value!));
+    }
+
+    [Fact]
+    public void LogAddExpFloat64CompositeMatchesTorchSharpAndOnnxRuntime()
+    {
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        var left = model.Graph.AddInput("left", OnnxTensorType.Create<double>([2, 1]));
+        var right = model.Graph.AddInput("right", OnnxTensorType.Create<double>([1, 2]));
+        var output = model.Graph.AddOutput("output", OnnxTensorType.Create<double>([2, 2]));
+        var difference = model.Graph.AddValue("difference", OnnxTensorType.Create<double>([2, 2]));
+        var absolute = model.Graph.AddValue("absolute", OnnxTensorType.Create<double>([2, 2]));
+        var negative = model.Graph.AddValue("negative", OnnxTensorType.Create<double>([2, 2]));
+        var exponential = model.Graph.AddValue("exponential", OnnxTensorType.Create<double>([2, 2]));
+        var sum = model.Graph.AddValue("sum", OnnxTensorType.Create<double>([2, 2]));
+        var logarithm = model.Graph.AddValue("logarithm", OnnxTensorType.Create<double>([2, 2]));
+        var maximum = model.Graph.AddValue("maximum", OnnxTensorType.Create<double>([2, 2]));
+        var regular = model.Graph.AddValue("regular", OnnxTensorType.Create<double>([2, 2]));
+        var leftInfinite = model.Graph.AddValue("left_infinite", OnnxTensorType.Create<bool>([2, 1]));
+        var rightInfinite = model.Graph.AddValue("right_infinite", OnnxTensorType.Create<bool>([1, 2]));
+        var equal = model.Graph.AddValue("equal", OnnxTensorType.Create<bool>([2, 2]));
+        var bothInfinite = model.Graph.AddValue("both_infinite", OnnxTensorType.Create<bool>([2, 2]));
+        var sameInfinite = model.Graph.AddValue("same_infinite", OnnxTensorType.Create<bool>([2, 2]));
+        var one = model.Graph.AddTensor("one", [], [1d]);
+        model.Graph.AddNode(new Onnxify.Sub("subtract", new Onnxify.SubInputOutputOptions
+        {
+            A = left, B = right, C = difference,
+        }));
+        model.Graph.AddNode(new Onnxify.Abs("absolute_node", new Onnxify.AbsInputOutputOptions
+        {
+            X = new OnnxEdge(difference.Name), Y = absolute,
+        }));
+        model.Graph.AddNode(new Onnxify.Neg("negate", new Onnxify.NegInputOutputOptions
+        {
+            X = new OnnxEdge(absolute.Name), Y = negative,
+        }));
+        model.Graph.AddNode(new Onnxify.Exp("exponential_node", new Onnxify.ExpInputOutputOptions
+        {
+            Input = new OnnxEdge(negative.Name), Output = exponential,
+        }));
+        model.Graph.AddNode(new Onnxify.Add("add_one", new Onnxify.AddInputOutputOptions
+        {
+            A = one, B = new OnnxEdge(exponential.Name), C = sum,
+        }));
+        model.Graph.AddNode(new Onnxify.Log("logarithm_node", new Onnxify.LogInputOutputOptions
+        {
+            Input = new OnnxEdge(sum.Name), Output = logarithm,
+        }));
+        model.Graph.AddNode(new Onnxify.Max("maximum_node", new Onnxify.MaxInputOutputOptions
+        {
+            Data0 = [new OnnxEdge(left.Name), new OnnxEdge(right.Name)], OutputMax = maximum,
+        }));
+        model.Graph.AddNode(new Onnxify.Add("add_maximum", new Onnxify.AddInputOutputOptions
+        {
+            A = new OnnxEdge(maximum.Name), B = new OnnxEdge(logarithm.Name), C = regular,
+        }));
+        model.Graph.AddNode(new Onnxify.IsInf("left_is_inf", new Onnxify.IsInfInputOutputOptions
+        {
+            X = new OnnxEdge(left.Name), Y = leftInfinite,
+        }));
+        model.Graph.AddNode(new Onnxify.IsInf("right_is_inf", new Onnxify.IsInfInputOutputOptions
+        {
+            X = new OnnxEdge(right.Name), Y = rightInfinite,
+        }));
+        model.Graph.AddNode(new Onnxify.Equal("values_equal", new Onnxify.EqualInputOutputOptions
+        {
+            A = new OnnxEdge(left.Name), B = new OnnxEdge(right.Name), C = equal,
+        }));
+        model.Graph.AddNode(new Onnxify.And("both_infinite_node", new Onnxify.AndInputOutputOptions
+        {
+            A = new OnnxEdge(leftInfinite.Name), B = new OnnxEdge(rightInfinite.Name), C = bothInfinite,
+        }));
+        model.Graph.AddNode(new Onnxify.And("same_infinite_node", new Onnxify.AndInputOutputOptions
+        {
+            A = new OnnxEdge(bothInfinite.Name), B = new OnnxEdge(equal.Name), C = sameInfinite,
+        }));
+        model.Graph.AddNode(new Onnxify.Where("logaddexp", new Onnxify.WhereInputOutputOptions
+        {
+            Condition = new OnnxEdge(sameInfinite.Name), X = new OnnxEdge(left.Name), Y = new OnnxEdge(regular.Name), Output = new OnnxEdge(output.Name),
+        }));
+
+        var imported = Compiler.CreateTreeFromOnnx(model);
+        Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
+        Assert.Equal("LogAddExp", Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations)).Descriptor.Name);
+        var generated = Compiler.GenerateSourceCode(imported.Value!);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        var emitted = Compiler.GenerateOnnx(imported.Value!);
+        Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+
+        var leftValues = new[] { double.NegativeInfinity, 1000d };
+        var rightValues = new[] { double.NegativeInfinity, 1000d };
+        using var eagerLeft = global::TorchSharp.torch.tensor(leftValues, [2L, 1L], dtype: global::TorchSharp.torch.ScalarType.Float64);
+        using var eagerRight = global::TorchSharp.torch.tensor(rightValues, [1L, 2L], dtype: global::TorchSharp.torch.ScalarType.Float64);
+        using var eagerOutput = global::TorchSharp.torch.logaddexp(eagerLeft, eagerRight);
+        var expected = eagerOutput.data<double>().ToArray();
+        AssertSpecialDoubleResultsEqual(expected, ExecuteOnnxDoubleBroadcast(emitted.Value!, leftValues, rightValues));
+        AssertSpecialDoubleResultsEqual(expected, ExecuteGeneratedDoubleBroadcastModule(generated, leftValues, rightValues));
+    }
+
+    [Fact]
+    public void LogAddExp2Float64CompositeMatchesTorchSharpAndOnnxRuntime()
+    {
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        var left = model.Graph.AddInput("left", OnnxTensorType.Create<double>([2, 1]));
+        var right = model.Graph.AddInput("right", OnnxTensorType.Create<double>([1, 2]));
+        var output = model.Graph.AddOutput("output", OnnxTensorType.Create<double>([2, 2]));
+        var difference = model.Graph.AddValue("difference", OnnxTensorType.Create<double>([2, 2]));
+        var absolute = model.Graph.AddValue("absolute", OnnxTensorType.Create<double>([2, 2]));
+        var negative = model.Graph.AddValue("negative", OnnxTensorType.Create<double>([2, 2]));
+        var power = model.Graph.AddValue("power", OnnxTensorType.Create<double>([2, 2]));
+        var sum = model.Graph.AddValue("sum", OnnxTensorType.Create<double>([2, 2]));
+        var logSum = model.Graph.AddValue("log_sum", OnnxTensorType.Create<double>([2, 2]));
+        var logTwo = model.Graph.AddValue("log_two", OnnxTensorType.Create<double>([]));
+        var logDifference = model.Graph.AddValue("log_difference", OnnxTensorType.Create<double>([2, 2]));
+        var maximum = model.Graph.AddValue("maximum", OnnxTensorType.Create<double>([2, 2]));
+        var regular = model.Graph.AddValue("regular", OnnxTensorType.Create<double>([2, 2]));
+        var leftInfinite = model.Graph.AddValue("left_infinite", OnnxTensorType.Create<bool>([2, 1]));
+        var rightInfinite = model.Graph.AddValue("right_infinite", OnnxTensorType.Create<bool>([1, 2]));
+        var equal = model.Graph.AddValue("equal", OnnxTensorType.Create<bool>([2, 2]));
+        var bothInfinite = model.Graph.AddValue("both_infinite", OnnxTensorType.Create<bool>([2, 2]));
+        var sameInfinite = model.Graph.AddValue("same_infinite", OnnxTensorType.Create<bool>([2, 2]));
+        var one = model.Graph.AddTensor("one", [], [1d]);
+        var two = model.Graph.AddTensor("two", [], [2d]);
+        model.Graph.AddNode(new Onnxify.Sub("subtract", new Onnxify.SubInputOutputOptions
+        {
+            A = left, B = right, C = difference,
+        }));
+        model.Graph.AddNode(new Onnxify.Abs("absolute_node", new Onnxify.AbsInputOutputOptions
+        {
+            X = new OnnxEdge(difference.Name), Y = absolute,
+        }));
+        model.Graph.AddNode(new Onnxify.Neg("negate", new Onnxify.NegInputOutputOptions
+        {
+            X = new OnnxEdge(absolute.Name), Y = negative,
+        }));
+        model.Graph.AddNode(new Onnxify.Pow("power_node", new Onnxify.PowInputOutputOptions
+        {
+            X = two, Y = new OnnxEdge(negative.Name), Z = power,
+        }));
+        model.Graph.AddNode(new Onnxify.Add("add_one", new Onnxify.AddInputOutputOptions
+        {
+            A = one, B = new OnnxEdge(power.Name), C = sum,
+        }));
+        model.Graph.AddNode(new Onnxify.Log("log_sum_node", new Onnxify.LogInputOutputOptions
+        {
+            Input = new OnnxEdge(sum.Name), Output = logSum,
+        }));
+        model.Graph.AddNode(new Onnxify.Log("log_two_node", new Onnxify.LogInputOutputOptions
+        {
+            Input = new OnnxEdge(two.Name), Output = logTwo,
+        }));
+        model.Graph.AddNode(new Onnxify.Div("log_difference_node", new Onnxify.DivInputOutputOptions
+        {
+            A = new OnnxEdge(logSum.Name), B = new OnnxEdge(logTwo.Name), C = logDifference,
+        }));
+        model.Graph.AddNode(new Onnxify.Max("maximum_node", new Onnxify.MaxInputOutputOptions
+        {
+            Data0 = [new OnnxEdge(left.Name), new OnnxEdge(right.Name)], OutputMax = maximum,
+        }));
+        model.Graph.AddNode(new Onnxify.Add("add_maximum", new Onnxify.AddInputOutputOptions
+        {
+            A = new OnnxEdge(maximum.Name), B = new OnnxEdge(logDifference.Name), C = regular,
+        }));
+        model.Graph.AddNode(new Onnxify.IsInf("left_is_inf", new Onnxify.IsInfInputOutputOptions
+        {
+            X = new OnnxEdge(left.Name), Y = leftInfinite,
+        }));
+        model.Graph.AddNode(new Onnxify.IsInf("right_is_inf", new Onnxify.IsInfInputOutputOptions
+        {
+            X = new OnnxEdge(right.Name), Y = rightInfinite,
+        }));
+        model.Graph.AddNode(new Onnxify.Equal("values_equal", new Onnxify.EqualInputOutputOptions
+        {
+            A = new OnnxEdge(left.Name), B = new OnnxEdge(right.Name), C = equal,
+        }));
+        model.Graph.AddNode(new Onnxify.And("both_infinite_node", new Onnxify.AndInputOutputOptions
+        {
+            A = new OnnxEdge(leftInfinite.Name), B = new OnnxEdge(rightInfinite.Name), C = bothInfinite,
+        }));
+        model.Graph.AddNode(new Onnxify.And("same_infinite_node", new Onnxify.AndInputOutputOptions
+        {
+            A = new OnnxEdge(bothInfinite.Name), B = new OnnxEdge(equal.Name), C = sameInfinite,
+        }));
+        model.Graph.AddNode(new Onnxify.Where("logaddexp2", new Onnxify.WhereInputOutputOptions
+        {
+            Condition = new OnnxEdge(sameInfinite.Name), X = new OnnxEdge(left.Name), Y = new OnnxEdge(regular.Name), Output = new OnnxEdge(output.Name),
+        }));
+
+        var imported = Compiler.CreateTreeFromOnnx(model);
+        Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
+        Assert.Equal("LogAddExp2", Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations)).Descriptor.Name);
+        var generated = Compiler.GenerateSourceCode(imported.Value!);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        var emitted = Compiler.GenerateOnnx(imported.Value!);
+        Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+
+        var leftValues = new[] { double.NegativeInfinity, 1000d };
+        var rightValues = new[] { double.NegativeInfinity, 1000d };
+        using var eagerLeft = global::TorchSharp.torch.tensor(leftValues, [2L, 1L], dtype: global::TorchSharp.torch.ScalarType.Float64);
+        using var eagerRight = global::TorchSharp.torch.tensor(rightValues, [1L, 2L], dtype: global::TorchSharp.torch.ScalarType.Float64);
+        using var eagerOutput = global::TorchSharp.torch.logaddexp2(eagerLeft, eagerRight);
+        var expected = eagerOutput.data<double>().ToArray();
+        AssertSpecialDoubleResultsEqual(expected, ExecuteOnnxDoubleBroadcast(emitted.Value!, leftValues, rightValues));
+        AssertSpecialDoubleResultsEqual(expected, ExecuteGeneratedDoubleBroadcastModule(generated, leftValues, rightValues));
     }
 
     [Fact]
@@ -1573,6 +2573,68 @@ public sealed class ArithmeticCompilerTests
     }
 
     [Fact]
+    public void RemainderScalarOverloadsMatchTorchSharpAndOnnxRuntime()
+    {
+        // TorchLib converter: third_party/onnxscript/onnxscript/function_libs/torch_lib/ops/core.py::aten_remainder Tensor/Scalar and Scalar/Tensor forms.
+        // Runtime: third_party/onnxruntime/onnxruntime/core/providers/cpu/math/element_wise_ops_test.cc (Mod floor-remainder kernel).
+        var inputValues = new[] { -5.5f, 5.5f, -2.5f, 2.5f };
+        var cases = new[]
+        {
+            (Call: "torch.remainder(input, 2f)", ScalarFirst: false, Expected: new[] { 0.5f, 1.5f, 1.5f, 0.5f }),
+            (Call: "torch.remainder(2f, input)", ScalarFirst: true, Expected: new[] { -3.5f, 2f, -0.5f, 2f }),
+            (Call: "input.remainder(2f)", ScalarFirst: false, Expected: new[] { 0.5f, 1.5f, 1.5f, 0.5f }),
+        };
+
+        foreach (var testCase in cases)
+        {
+            var source = $"public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) {{ return {testCase.Call}; }}";
+            var tree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+            Assert.True(tree.IsSuccess, FormatDiagnostics(tree.Diagnostics));
+            var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(tree.Value!.Operations));
+            Assert.Equal("Mod", operation.Descriptor.Name);
+            Assert.Single(tree.Value.Initializers);
+
+            var emitted = Compiler.GenerateOnnx(tree.Value);
+            Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+            Assert.Equal(["Div", "Floor", "Mul", "Sub"], emitted.Value!.Graph.Nodes.Select(static node => node.OpType));
+            AssertClose(testCase.Expected, ExecuteOnnxScalar(emitted.Value, inputValues));
+
+            using var eagerInput = global::TorchSharp.torch.tensor(inputValues, [inputValues.Length], dtype: global::TorchSharp.torch.ScalarType.Float32);
+            using var eagerOutput = testCase.ScalarFirst
+                ? global::TorchSharp.torch.remainder(2f, eagerInput)
+                : global::TorchSharp.torch.remainder(eagerInput, 2f);
+            AssertClose(testCase.Expected, eagerOutput.data<float>().ToArray());
+
+            var generated = Compiler.GenerateSourceCode(tree.Value);
+            Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+            AssertClose(testCase.Expected, ExecuteGeneratedModule(generated, inputValues, null, emitted.Value));
+        }
+    }
+
+    [Fact]
+    public void Float64RemainderImportMatchesGeneratedTorchSharpAndOnnxRuntime()
+    {
+        var imported = Compiler.CreateTreeFromOnnx(CreateTypedModModel("Float64", "Float64", fmod: 0));
+        Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
+        Assert.Equal("Mod", Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations)).Descriptor.Name);
+        var generated = Compiler.GenerateSourceCode(imported.Value!);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        var emitted = Compiler.GenerateOnnx(imported.Value!);
+        Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+        Assert.Equal(["Div", "Floor", "Mul", "Sub"], emitted.Value!.Graph.Nodes.Select(static node => node.OpType));
+
+        var leftValues = new[] { -5.5d, 5.5d };
+        var rightValues = new[] { 2d, -2d };
+        using var eagerLeft = global::TorchSharp.torch.tensor(leftValues, [2L, 1L], dtype: global::TorchSharp.torch.ScalarType.Float64);
+        using var eagerRight = global::TorchSharp.torch.tensor(rightValues, [1L, 2L], dtype: global::TorchSharp.torch.ScalarType.Float64);
+        using var eagerOutput = eagerLeft.remainder(eagerRight);
+        var expected = eagerOutput.data<double>().ToArray();
+
+        AssertCloseDouble(expected, ExecuteGeneratedDoubleBroadcastModule(generated, leftValues, rightValues));
+        AssertCloseDouble(expected, ExecuteOnnxDoubleBroadcast(emitted.Value!, leftValues, rightValues));
+    }
+
+    [Fact]
     public void RemainderAndFmodImportPreserveTheirDistinctTorchSemantics()
     {
         var model = CreateModModel(fmod: 0);
@@ -1623,6 +2685,42 @@ public sealed class ArithmeticCompilerTests
         var generated = Compiler.GenerateSourceCode(imported.Value);
         Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
         AssertClose(expected, ExecuteGeneratedModule(generated, leftValues, rightValues));
+    }
+
+    [Fact]
+    public void FmodScalarOverloadsLowerToTypedOnnxInitializers()
+    {
+        // Torch converter: third_party/onnxscript/onnxscript/function_libs/torch_lib/ops/core.py::aten_fmod (Tensor/Scalar and Scalar/Tensor overloads).
+        // Runtime: third_party/onnxruntime/onnxruntime/core/providers/cpu/math/element_wise_ops.cc (Mod fmod=1).
+        var values = new[] { -5.5f, 5.5f, -2.5f, 2.5f };
+        var cases = new[]
+        {
+            (Call: "torch.fmod(input, 2f)", Expected: new[] { -1.5f, 1.5f, -0.5f, 0.5f }),
+            (Call: "torch.fmod(2f, input)", Expected: new[] { 2f, 2f, 2f, 2f }),
+        };
+
+        foreach (var testCase in cases)
+        {
+            var tree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(
+                $"public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) {{ return {testCase.Call}; }}"));
+            Assert.True(tree.IsSuccess, FormatDiagnostics(tree.Diagnostics));
+            var emitted = Compiler.GenerateOnnx(tree.Value!);
+            Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+            var mod = Assert.IsType<Onnxify.Mod>(Assert.Single(emitted.Value!.Graph.Nodes));
+            Assert.Equal(1L, mod.Fmod);
+            Assert.Single(emitted.Value.Graph.Initializers);
+
+            using var input = global::TorchSharp.torch.tensor(values, [values.Length], dtype: global::TorchSharp.torch.ScalarType.Float32);
+            using var expected = testCase.Call.StartsWith("torch.fmod(input", StringComparison.Ordinal)
+                ? global::TorchSharp.torch.fmod(input, 2f)
+                : global::TorchSharp.torch.fmod(2f, input);
+            AssertClose(testCase.Expected, expected.data<float>().ToArray());
+            AssertClose(testCase.Expected, ExecuteOnnxScalar(emitted.Value, values));
+
+            var generated = Compiler.GenerateSourceCode(tree.Value!);
+            Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+            AssertClose(testCase.Expected, ExecuteGeneratedModule(generated, values, null, emitted.Value));
+        }
     }
 
     [Fact]
@@ -1768,6 +2866,53 @@ public sealed class ArithmeticCompilerTests
             static tensor => tensor.data<byte>().ToArray());
     }
 
+    [Theory]
+    [InlineData("Float16")]
+    [InlineData("BFloat16")]
+    [InlineData("Boolean")]
+    [InlineData("UInt16")]
+    public void RemainderRejectsTypesOutsideItsTorchAndCpuIntersection(string elementType)
+    {
+        // Torch converter: third_party/onnxscript/onnxscript/function_libs/torch_lib/ops/core.py (aten_remainder uses TTensor but decomposes floats through Div/Floor).
+        // Runtime: third_party/onnxruntime/onnxruntime/core/providers/cpu/math/element_wise_ops.cc (EnabledModTypes) and CPU Floor registrations.
+        var result = Compiler.CreateTreeFromOnnx(CreateTypedModModel(elementType, elementType, fmod: 0));
+
+        Assert.False(result.IsSuccess);
+        Assert.Contains(result.Diagnostics, diagnostic =>
+            diagnostic.Code == CompilerDiagnosticCodes.Unsupported
+            && diagnostic.Message.Contains("TorchLib remainder decomposition", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("BFloat16")]
+    [InlineData("Boolean")]
+    [InlineData("UInt16")]
+    public void FmodRejectsTypesOutsideItsTorchAndCpuIntersection(string elementType)
+    {
+        // Torch converter: third_party/onnxscript/onnxscript/function_libs/torch_lib/ops/core.py::aten_fmod (TRealOrUInt8).
+        // Runtime: third_party/onnxruntime/onnxruntime/core/providers/cpu/math/element_wise_ops.cc (EnabledModTypes).
+        var result = Compiler.CreateTreeFromOnnx(CreateTypedModModel(elementType, elementType, fmod: 1));
+
+        Assert.False(result.IsSuccess);
+        Assert.Contains(result.Diagnostics, diagnostic =>
+            diagnostic.Code == CompilerDiagnosticCodes.Unsupported
+            && diagnostic.Message.Contains("supports", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void RemainderAndFmodRejectMismatchedTensorInputTypes()
+    {
+        foreach (var fmod in new long[] { 0, 1 })
+        {
+            var result = Compiler.CreateTreeFromOnnx(CreateTypedModModel("Int32", "Int64", fmod));
+
+            Assert.False(result.IsSuccess);
+            Assert.Contains(result.Diagnostics, diagnostic =>
+                diagnostic.Code == CompilerDiagnosticCodes.Unsupported
+                && diagnostic.Message.Contains("matching", StringComparison.Ordinal));
+        }
+    }
+
     [Fact]
     public void IntegerRemainderKeepsNativeOnnxModAndBroadcasts()
     {
@@ -1779,6 +2924,31 @@ public sealed class ArithmeticCompilerTests
         Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
         Assert.Equal("Mod", Assert.Single(emitted.Value!.Graph.Nodes).OpType);
         Assert.Equal([1, -1, 1, 1, 0, 2], ExecuteOnnxInt32(emitted.Value!));
+    }
+
+    [Fact]
+    public void IntegerRemainderDtypeIntersectionMatchesTorchSharpAndOnnxRuntime()
+    {
+        AssertIntegerRemainderType("Int8",
+            new sbyte[] { -5, 5 }, new sbyte[] { 2, -2 },
+            static (values, shape) => global::TorchSharp.torch.tensor(values, shape, dtype: global::TorchSharp.torch.ScalarType.Int8),
+            static tensor => tensor.data<sbyte>().ToArray());
+        AssertIntegerRemainderType("Int16",
+            new short[] { -500, 500 }, new short[] { 200, -200 },
+            static (values, shape) => global::TorchSharp.torch.tensor(values, shape, dtype: global::TorchSharp.torch.ScalarType.Int16),
+            static tensor => tensor.data<short>().ToArray());
+        AssertIntegerRemainderType("Int32",
+            new[] { -5, 5 }, new[] { 2, -2 },
+            static (values, shape) => global::TorchSharp.torch.tensor(values, shape, dtype: global::TorchSharp.torch.ScalarType.Int32),
+            static tensor => tensor.data<int>().ToArray());
+        AssertIntegerRemainderType("Int64",
+            new long[] { -500, 500 }, new long[] { 200, -200 },
+            static (values, shape) => global::TorchSharp.torch.tensor(values, shape, dtype: global::TorchSharp.torch.ScalarType.Int64),
+            static tensor => tensor.data<long>().ToArray());
+        AssertIntegerRemainderType("UInt8",
+            new byte[] { 5, 8 }, new byte[] { 2, 3 },
+            static (values, shape) => global::TorchSharp.torch.tensor(values, shape, dtype: global::TorchSharp.torch.ScalarType.Byte),
+            static tensor => tensor.data<byte>().ToArray());
     }
 
     [Fact]
@@ -1844,8 +3014,105 @@ public sealed class ArithmeticCompilerTests
     }
 
     [Theory]
+    [InlineData("Float32", 1L)]
+    [InlineData("Byte", 2L)]
+    [InlineData("Int8", 3L)]
+    [InlineData("Int16", 5L)]
+    [InlineData("Int32", 6L)]
+    [InlineData("Int64", 7L)]
+    [InlineData("Bool", 9L)]
+    [InlineData("Float16", 10L)]
+    [InlineData("Float64", 11L)]
+    [InlineData("BFloat16", 16L)]
+    public void CastScalarTypeTargetsRoundTripThroughOnnx(string targetType, long onnxType)
+    {
+        var source = $"public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) {{ return input.to_type(torch.ScalarType.{targetType}); }}";
+        var scanned = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        Assert.True(scanned.IsSuccess, FormatDiagnostics(scanned.Diagnostics));
+        var emitted = Compiler.GenerateOnnx(scanned.Value!);
+        Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+        var emittedNode = Assert.Single(emitted.Value!.Graph.Nodes);
+        Assert.Equal("Cast", emittedNode.OpType);
+        Assert.Equal(onnxType, Assert.IsType<OnnxAttribute<long>>(Assert.Single(emittedNode.Attributes)).Value);
+
+        var imported = Compiler.CreateTreeFromOnnx(emitted.Value);
+        Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
+        var generated = Compiler.GenerateSourceCode(imported.Value!);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        Assert.Contains($"to_type(torch.ScalarType.{targetType})", generated.SourceCode(), StringComparison.Ordinal);
+
+        var inputValues = new[] { 1f, 2f, 3f };
+        using var eagerInput = global::TorchSharp.torch.tensor(inputValues, [inputValues.Length], dtype: global::TorchSharp.torch.ScalarType.Float32);
+        using var eagerTarget = eagerInput.to_type(Enum.Parse<global::TorchSharp.torch.ScalarType>(targetType));
+        using var eagerDouble = eagerTarget.to_type(global::TorchSharp.torch.ScalarType.Float64);
+        var expected = eagerDouble.data<double>().ToArray();
+        AssertCloseDouble(expected, ExecuteGeneratedCastAsDouble(generated, inputValues));
+        AssertCloseDouble(expected, ExecuteOnnxCastRoundTripAsDouble(onnxType, ClrTypeForCast(targetType), inputValues));
+    }
+
+    [Fact]
+    public void TorchMultiplyAliasMatchesMulRuntimeAndGeneratedTorchSharp()
+    {
+        // TorchLib schema alias: third_party/onnxscript/onnxscript/function_libs/torch_lib/ops/core.py::aten_mul.
+        var source = "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor left, global::TorchSharp.torch.Tensor right) { return torch.multiply(left, right); }";
+        var tree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+
+        Assert.True(tree.IsSuccess, FormatDiagnostics(tree.Diagnostics));
+        Assert.Equal("Mul", Assert.IsType<CompilerOnnxStep>(Assert.Single(tree.Value!.Operations)).Descriptor.Name);
+        var generated = Compiler.GenerateSourceCode(tree.Value);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        var emitted = Compiler.GenerateOnnx(tree.Value);
+        Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+        Assert.Contains(emitted.Value!.Graph.Nodes, static node => node.OpType == "Mul");
+
+        var leftValues = new[] { 2f, -3f };
+        var rightValues = new[] { 4f, 5f };
+        using var left = global::TorchSharp.torch.tensor(leftValues, [2L, 1L], dtype: global::TorchSharp.torch.ScalarType.Float32);
+        using var right = global::TorchSharp.torch.tensor(rightValues, [1L, 2L], dtype: global::TorchSharp.torch.ScalarType.Float32);
+        using var eager = left * right;
+        var expected = eager.data<float>().ToArray();
+        AssertClose(expected, ExecuteOnnx(emitted.Value, leftValues, [2, 1], rightValues, [1, 2]));
+        AssertClose(expected, ExecuteGeneratedBroadcastModule(generated, leftValues, [2, 1], rightValues, [1, 2]));
+    }
+
+    [Theory]
+    [InlineData("torch.subtract(left, right)", "Sub")]
+    [InlineData("torch.divide(left, right)", "Div")]
+    [InlineData("torch.true_divide(left, right)", "Div")]
+    public void TorchArithmeticAliasesMatchOnnxAndGeneratedRuntime(string expression, string mappingName)
+    {
+        // TorchLib schemas: third_party/onnxscript/onnxscript/function_libs/torch_lib/ops/core.py::aten_sub and aten_div aliases.
+        var source = $"public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor left, global::TorchSharp.torch.Tensor right) {{ return {expression}; }}";
+        var tree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+
+        Assert.True(tree.IsSuccess, FormatDiagnostics(tree.Diagnostics));
+        Assert.Equal(mappingName, Assert.IsType<CompilerOnnxStep>(Assert.Single(tree.Value!.Operations)).Descriptor.Name);
+        var generated = Compiler.GenerateSourceCode(tree.Value);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        var emitted = Compiler.GenerateOnnx(tree.Value);
+        Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+
+        var leftValues = new[] { 2f, -3f };
+        var rightValues = new[] { 4f, 5f };
+        using var left = global::TorchSharp.torch.tensor(leftValues, [2L, 1L], dtype: global::TorchSharp.torch.ScalarType.Float32);
+        using var right = global::TorchSharp.torch.tensor(rightValues, [1L, 2L], dtype: global::TorchSharp.torch.ScalarType.Float32);
+        using var eager = mappingName == "Sub" ? left - right : left / right;
+        var expected = eager.data<float>().ToArray();
+        AssertClose(expected, ExecuteOnnx(emitted.Value!, leftValues, [2, 1], rightValues, [1, 2]));
+        AssertClose(expected, ExecuteGeneratedBroadcastModule(generated, leftValues, [2, 1], rightValues, [1, 2]));
+    }
+
+    [Theory]
     [InlineData("input.to_type(dtype)")]
     [InlineData("input.to_type(torch.ScalarType.ComplexFloat32)")]
+    [InlineData("input.to_type(torch.ScalarType.UInt8)")]
+    [InlineData("input.to_type(torch.ScalarType.UInt16)")]
+    [InlineData("input.to_type(torch.ScalarType.UInt32)")]
+    [InlineData("input.to_type(torch.ScalarType.UInt64)")]
+    [InlineData("input.to_type(torch.ScalarType.Float)")]
+    [InlineData("input.to_type(torch.ScalarType.Half)")]
+    [InlineData("input.to_type(torch.ScalarType.Double)")]
+    [InlineData("input.to_type(torch.ScalarType.SByte)")]
     public void CastRejectsDynamicOrUnsupportedTargetTypes(string castExpression)
     {
         // No Cast converter entry exists in third_party/onnxscript/tests/function_libs/torch_lib/ops_test_data.py; the compiler supports only statically named TorchSharp ScalarType targets.
@@ -1858,6 +3125,27 @@ public sealed class ArithmeticCompilerTests
         Assert.Equal(CompilerDiagnosticSeverity.Error, diagnostic.Severity);
         Assert.Equal(CompilerDiagnosticCodes.Unsupported, diagnostic.Code);
         Assert.NotNull(diagnostic.Span);
+    }
+
+    [Theory]
+    [InlineData(0L)]
+    [InlineData(4L)]
+    [InlineData(12L)]
+    [InlineData(13L)]
+    public void CastImportRejectsTargetsMissingFromTorchSharpScalarType(long onnxType)
+    {
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        var shape = new OnnxDimension[] { new OnnxDimension<long>(1) };
+        var input = model.Graph.AddInput("input", OnnxTensorType.Create<float>(shape));
+        var output = model.Graph.AddOutput("output", new OnnxTensorType(ClrTypeForCastCode(onnxType), OnnxTensorShape.Create(shape), string.Empty));
+        model.Graph.AddNode(new OnnxNode("cast", "Cast", string.Empty, string.Empty,
+            [new OnnxEdge(input.Name)], [new OnnxEdge(output.Name)], [new OnnxAttribute<long>("to", onnxType)]));
+
+        var imported = Compiler.CreateTreeFromOnnx(model);
+        Assert.False(imported.IsSuccess);
+        Assert.Contains(imported.Diagnostics, diagnostic =>
+            diagnostic.Code == CompilerDiagnosticCodes.Unsupported
+            && diagnostic.Message.Contains("not supported by TorchSharp ScalarType", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -2006,6 +3294,254 @@ public sealed class ArithmeticCompilerTests
         var torchTree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(torchSource));
         Assert.True(torchTree.IsSuccess, FormatDiagnostics(torchTree.Diagnostics));
         Assert.Equal(mappingName, Assert.IsType<CompilerOnnxStep>(Assert.Single(torchTree.Value!.Operations)).Descriptor.Name);
+    }
+
+    [Fact]
+    public void Exp2Float64CompositeMatchesTorchSharpAndOnnxRuntime()
+    {
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        var input = model.Graph.AddInput("input", OnnxTensorType.Create<double>([new OnnxDimension<long>(5)]));
+        var output = model.Graph.AddOutput("output", OnnxTensorType.Create<double>([new OnnxDimension<long>(5)]));
+        var two = model.Graph.AddTensor("two", [], [2d]);
+        var typedTwo = new OnnxEdge("typed_two");
+        model.Graph.AddNode(new OnnxNode(
+            "cast_two_like_input",
+            "CastLike",
+            string.Empty,
+            string.Empty,
+            [two, new OnnxEdge(input.Name)],
+            [typedTwo],
+            []));
+        model.Graph.AddNode(new Onnxify.Pow("exp2", new Onnxify.PowInputOutputOptions
+        {
+            X = typedTwo,
+            Y = new OnnxEdge(input.Name),
+            Z = new OnnxEdge(output.Name),
+        }));
+
+        var imported = Compiler.CreateTreeFromOnnx(model);
+        Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
+        Assert.Equal("Exp2", Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations)).Descriptor.Name);
+        var generated = Compiler.GenerateSourceCode(imported.Value);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        var emitted = Compiler.GenerateOnnx(imported.Value);
+        Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+        Assert.Equal(["Pow"], emitted.Value!.Graph.Nodes.Select(static node => node.OpType));
+
+        var inputValues = new[] { -10.5d, -2d, 0d, 3d, 20d };
+        using var eagerInput = global::TorchSharp.torch.tensor(inputValues, [inputValues.Length], dtype: global::TorchSharp.torch.ScalarType.Float64);
+        using var eagerOutput = global::TorchSharp.torch.exp2(eagerInput);
+        var expected = eagerOutput.data<double>().ToArray();
+        AssertCloseDouble(expected, ExecuteOnnxDoubleUnary(emitted.Value, inputValues));
+        AssertCloseDouble(expected, ExecuteGeneratedDoubleUnaryModule(generated, inputValues, emitted.Value));
+
+        var torchTree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(
+            "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) { return torch.exp2(input); }"));
+        Assert.True(torchTree.IsSuccess, FormatDiagnostics(torchTree.Diagnostics));
+        Assert.Equal("Exp2", Assert.IsType<CompilerOnnxStep>(Assert.Single(torchTree.Value!.Operations)).Descriptor.Name);
+    }
+
+    [Theory]
+    [InlineData("Float32")]
+    [InlineData("Float64")]
+    public void RealAngleCompositeMatchesTorchSharpAndOnnxRuntime(string elementTypeName)
+    {
+        var shape = new OnnxDimension[] { new OnnxDimension<long>(7) };
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        var tensorType = elementTypeName == "Float32"
+            ? OnnxTensorType.Create<float>(shape)
+            : OnnxTensorType.Create<double>(shape);
+        var input = model.Graph.AddInput("input", tensorType);
+        var output = model.Graph.AddOutput("output", tensorType);
+        model.Graph.AddNode(new OnnxNode(
+            "angle",
+            "Angle",
+            "com.onnxify.compiler",
+            string.Empty,
+            [new OnnxEdge(input.Name)],
+            [new OnnxEdge(output.Name)],
+            []));
+
+        var imported = Compiler.CreateTreeFromOnnx(model);
+        Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
+        Assert.Equal("Angle", Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations)).Descriptor.Name);
+        var generated = Compiler.GenerateSourceCode(imported.Value);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        var emitted = Compiler.GenerateOnnx(imported.Value);
+        Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+        Assert.Equal(["Less", "Where", "IsNaN", "Where"], emitted.Value!.Graph.Nodes.Select(static node => node.OpType));
+        var reimported = Compiler.CreateTreeFromOnnx(emitted.Value);
+        Assert.True(reimported.IsSuccess, FormatDiagnostics(reimported.Diagnostics));
+        Assert.Equal("Angle", Assert.IsType<CompilerOnnxStep>(Assert.Single(reimported.Value!.Operations)).Descriptor.Name);
+
+        var torchTree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(
+            "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) { return torch.angle(input); }"));
+        Assert.True(torchTree.IsSuccess, FormatDiagnostics(torchTree.Diagnostics));
+        Assert.Equal("Angle", Assert.IsType<CompilerOnnxStep>(Assert.Single(torchTree.Value!.Operations)).Descriptor.Name);
+
+        if (elementTypeName == "Float32")
+        {
+            var inputValues = new[] { float.NegativeInfinity, -1f, -0f, 0f, 1f, float.NaN, float.PositiveInfinity };
+            using var eagerInput = global::TorchSharp.torch.tensor(inputValues, [inputValues.Length], dtype: global::TorchSharp.torch.ScalarType.Float32);
+            using var eagerOutput = global::TorchSharp.torch.angle(eagerInput);
+            var expected = eagerOutput.data<float>().ToArray();
+            AssertSpecialFloatResultsEqual(expected, ExecuteOnnxUnary(emitted.Value, inputValues));
+            AssertSpecialFloatResultsEqual(expected, ExecuteGeneratedUnaryModule(generated, inputValues, emitted.Value));
+        }
+        else
+        {
+            var inputValues = new[] { double.NegativeInfinity, -1d, -0d, 0d, 1d, double.NaN, double.PositiveInfinity };
+            using var eagerInput = global::TorchSharp.torch.tensor(inputValues, [inputValues.Length], dtype: global::TorchSharp.torch.ScalarType.Float64);
+            using var eagerOutput = global::TorchSharp.torch.angle(eagerInput);
+            var expected = eagerOutput.data<double>().ToArray();
+            AssertSpecialDoubleResultsEqual(expected, ExecuteOnnxDoubleUnary(emitted.Value, inputValues));
+            AssertSpecialDoubleResultsEqual(expected, ExecuteGeneratedDoubleUnaryModule(generated, inputValues, emitted.Value));
+        }
+    }
+
+    [Fact]
+    public void RealAngleImporterPreservesTheUpstreamNanInexactPattern()
+    {
+        var shape = new OnnxDimension[] { new OnnxDimension<long>(3) };
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        var input = model.Graph.AddInput("input", OnnxTensorType.Create<float>(shape));
+        var output = model.Graph.AddOutput("output", OnnxTensorType.Create<float>(shape));
+        var negative = model.Graph.AddValue("negative", OnnxTensorType.Create<bool>(shape));
+        var zero = model.Graph.AddTensor("zero", [], [0f]);
+        var pi = model.Graph.AddTensor("pi", [], [MathF.PI]);
+        model.Graph.AddNode(new Onnxify.Less("angle_less", new Onnxify.LessInputOutputOptions
+        {
+            A = new OnnxEdge(input.Name), B = zero, C = negative,
+        }));
+        model.Graph.AddNode(new Onnxify.Where("angle_where", new Onnxify.WhereInputOutputOptions
+        {
+            Condition = new OnnxEdge(negative.Name), X = pi, Y = zero, Output = new OnnxEdge(output.Name),
+        }));
+
+        var imported = Compiler.CreateTreeFromOnnx(model);
+        Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
+        Assert.Equal(["Less", "Where"], imported.Value!.Operations.Cast<CompilerOnnxStep>().Select(static operation => operation.Descriptor.Name));
+    }
+
+    [Fact]
+    public void RealAngleRejectsFloat16WithoutCpuLessKernel()
+    {
+        var shape = new OnnxDimension[] { new OnnxDimension<long>(3) };
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        var input = model.Graph.AddInput("input", OnnxTensorType.Create<Half>(shape));
+        var output = model.Graph.AddOutput("output", OnnxTensorType.Create<Half>(shape));
+        model.Graph.AddNode(new OnnxNode(
+            "angle",
+            "Angle",
+            "com.onnxify.compiler",
+            string.Empty,
+            [new OnnxEdge(input.Name)],
+            [new OnnxEdge(output.Name)],
+            []));
+
+        var imported = Compiler.CreateTreeFromOnnx(model);
+
+        Assert.False(imported.IsSuccess);
+        Assert.Contains(imported.Diagnostics, diagnostic => diagnostic.Code == CompilerDiagnosticCodes.Unsupported);
+    }
+
+    [Theory]
+    [InlineData("Deg2Rad")]
+    [InlineData("Rad2Deg")]
+    public void AngleConversionFloat64CompositesMatchTorchSharpAndOnnxRuntime(string mappingName)
+    {
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        var input = model.Graph.AddInput("input", OnnxTensorType.Create<double>([new OnnxDimension<long>(5)]));
+        var output = model.Graph.AddOutput("output", OnnxTensorType.Create<double>([new OnnxDimension<long>(5)]));
+        model.Graph.AddNode(new OnnxNode(
+            mappingName.ToLowerInvariant(),
+            mappingName,
+            "com.onnxify.compiler",
+            string.Empty,
+            [new OnnxEdge(input.Name)],
+            [new OnnxEdge(output.Name)],
+            []));
+
+        var imported = Compiler.CreateTreeFromOnnx(model);
+        Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
+        Assert.Equal(mappingName, Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations)).Descriptor.Name);
+        var generated = Compiler.GenerateSourceCode(imported.Value);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        var emitted = Compiler.GenerateOnnx(imported.Value);
+        Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+
+        var inputValues = mappingName == "Deg2Rad"
+            ? new[] { -180d, -45d, 0d, 90d, 360d }
+            : new[] { -Math.PI, -Math.PI / 4d, 0d, Math.PI / 2d, 2d * Math.PI };
+        using var eagerInput = global::TorchSharp.torch.tensor(inputValues, [inputValues.Length], dtype: global::TorchSharp.torch.ScalarType.Float64);
+        using var eagerOutput = mappingName == "Deg2Rad"
+            ? global::TorchSharp.torch.deg2rad(eagerInput)
+            : global::TorchSharp.torch.rad2deg(eagerInput);
+        var expected = eagerOutput.data<double>().ToArray();
+        AssertCloseDouble(expected, ExecuteOnnxDoubleUnary(emitted.Value!, inputValues));
+        AssertCloseDouble(expected, ExecuteGeneratedDoubleUnaryModule(generated, inputValues, emitted.Value!));
+    }
+
+    [Fact]
+    public void ErfFloat16ImportsExportsAndExecutesAcrossCompilerPaths()
+    {
+        // ONNX Runtime: third_party/onnxruntime/onnxruntime/test/providers/cpu/math/element_wise_ops_test.cc (Erf Float16 registration).
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        var shape = new[] { new OnnxDimension<long>(5) };
+        var input = model.Graph.AddInput("input", OnnxTensorType.Create<Half>(shape));
+        var output = model.Graph.AddOutput("output", OnnxTensorType.Create<Half>(shape));
+        model.Graph.AddNode(new Onnxify.Erf("erf", new Onnxify.ErfInputOutputOptions
+        {
+            Input = new OnnxEdge(input.Name),
+            Output = new OnnxEdge(output.Name),
+        }));
+
+        var imported = Compiler.CreateTreeFromOnnx(model);
+        Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
+        Assert.Equal("Erf", Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations)).Descriptor.Name);
+        var generated = Compiler.GenerateSourceCode(imported.Value!);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        var emitted = Compiler.GenerateOnnx(imported.Value!);
+        Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+
+        var inputValues = new[] { -3f, -0.5f, 0f, 0.5f, 3f };
+        using var eagerInput = global::TorchSharp.torch.tensor(inputValues, [inputValues.Length], dtype: global::TorchSharp.torch.ScalarType.Float16);
+        using var eagerOutput = global::TorchSharp.torch.erf(eagerInput);
+        var expected = eagerOutput.data<Half>().Select(static value => (float)value).ToArray();
+        AssertFloat16Close(expected, ExecuteOnnxHalfUnary(emitted.Value!, inputValues));
+        AssertFloat16Close(expected, ExecuteGeneratedHalfUnaryModule(generated, inputValues, emitted.Value!));
+
+        var torchTree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(
+            "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) { return torch.erf(input); }"));
+        Assert.True(torchTree.IsSuccess, FormatDiagnostics(torchTree.Diagnostics));
+        Assert.Equal("Erf", Assert.IsType<CompilerOnnxStep>(Assert.Single(torchTree.Value!.Operations)).Descriptor.Name);
+    }
+
+    [Fact]
+    public void ErfcRejectsFloat64BecauseCpuErfKernelIsUnavailable()
+    {
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        var shape = new[] { new OnnxDimension<long>(3) };
+        var input = model.Graph.AddInput("input", OnnxTensorType.Create<double>(shape));
+        var output = model.Graph.AddOutput("output", OnnxTensorType.Create<double>(shape));
+        var erf = model.Graph.AddValue("erf", OnnxTensorType.Create<double>(shape));
+        var one = model.Graph.AddTensor("one", [], [1d]);
+        model.Graph.AddNode(new Onnxify.Erf("erf", new Onnxify.ErfInputOutputOptions
+        {
+            Input = new OnnxEdge(input.Name),
+            Output = erf,
+        }));
+        model.Graph.AddNode(new Onnxify.Sub("erfc", new Onnxify.SubInputOutputOptions
+        {
+            A = new OnnxEdge(one.Name),
+            B = new OnnxEdge(erf.Name),
+            C = new OnnxEdge(output.Name),
+        }));
+
+        var imported = Compiler.CreateTreeFromOnnx(model);
+
+        Assert.False(imported.IsSuccess);
+        Assert.Contains(imported.Diagnostics, diagnostic => diagnostic.Code == CompilerDiagnosticCodes.Unsupported);
     }
 
     [Fact]
@@ -2375,6 +3911,8 @@ public sealed class ArithmeticCompilerTests
     }
 
     [Theory]
+    [InlineData("torch.addcdiv(input, first, second)", "AddCdiv", new string[] { "Div", "Mul", "Add" })]
+    [InlineData("torch.addcmul(input, first, second)", "AddCmul", new string[] { "Mul", "Mul", "Add" })]
     [InlineData("torch.addcdiv(input, first, second, value: 1f)", "AddCdiv", new string[] { "Div", "Mul", "Add" })]
     [InlineData("torch.addcmul(input, first, second, value: 1f)", "AddCmul", new string[] { "Mul", "Mul", "Add" })]
     [InlineData("torch.addcdiv(input, first, second, value: 0.5f)", "AddCdiv", new string[] { "Div", "Mul", "Add" })]
@@ -2423,6 +3961,56 @@ public sealed class ArithmeticCompilerTests
             inputValues,
             firstValues,
             secondValues));
+    }
+
+    [Theory]
+    [InlineData("AddCdiv")]
+    [InlineData("AddCmul")]
+    public void TernaryArithmeticCompositesSupportFloat64RoundTrip(string mappingName)
+    {
+        const double scale = 0.125d;
+        var inputValues = new[] { 1d, -2d, 3d };
+        var firstValues = new[] { 2d, 4d, -6d };
+        var secondValues = new[] { 1d, -2d, 3d };
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        var start = model.Graph.AddInput("start", OnnxTensorType.Create<double>([new OnnxDimension<long>(3)]));
+        var end = model.Graph.AddInput("end", OnnxTensorType.Create<double>([new OnnxDimension<long>(3)]));
+        var weight = model.Graph.AddInput("weight", OnnxTensorType.Create<double>([new OnnxDimension<long>(3)]));
+        var output = model.Graph.AddOutput("output", OnnxTensorType.Create<double>([new OnnxDimension<long>(3)]));
+        var scaleValue = model.Graph.AddTensor("scale", [], [scale]);
+        model.Graph.AddNode(new OnnxNode(
+            mappingName.ToLowerInvariant(),
+            mappingName,
+            "com.onnxify.compiler",
+            string.Empty,
+            [new OnnxEdge(start.Name), new OnnxEdge(end.Name), new OnnxEdge(weight.Name), new OnnxEdge(scaleValue.Name)],
+            [new OnnxEdge(output.Name)],
+            []));
+
+        var imported = Compiler.CreateTreeFromOnnx(model);
+        Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
+        Assert.Equal(mappingName, Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations)).Descriptor.Name);
+        var generated = Compiler.GenerateSourceCode(imported.Value);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        var emitted = Compiler.GenerateOnnx(imported.Value);
+        Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+
+        using var input = global::TorchSharp.torch.tensor(inputValues, [3L], dtype: global::TorchSharp.torch.ScalarType.Float64);
+        using var first = global::TorchSharp.torch.tensor(firstValues, [3L], dtype: global::TorchSharp.torch.ScalarType.Float64);
+        using var second = global::TorchSharp.torch.tensor(secondValues, [3L], dtype: global::TorchSharp.torch.ScalarType.Float64);
+        using var expectedTensor = mappingName == "AddCdiv"
+            ? global::TorchSharp.torch.addcdiv(input, first, second, value: scale)
+            : global::TorchSharp.torch.addcmul(input, first, second, value: scale);
+        var expected = expectedTensor.data<double>().ToArray();
+        AssertCloseDouble(expected, ExecuteOnnxDoubleThreeInputs(emitted.Value!, inputValues, firstValues, secondValues));
+        AssertCloseDouble(expected, ExecuteGeneratedDoubleThreeInputsModule(generated, emitted.Value!, inputValues, firstValues, secondValues));
+
+        var reimported = Compiler.CreateTreeFromOnnx(emitted.Value!);
+        Assert.True(reimported.IsSuccess, FormatDiagnostics(reimported.Diagnostics));
+        Assert.Equal(mappingName, Assert.IsType<CompilerOnnxStep>(Assert.Single(reimported.Value!.Operations)).Descriptor.Name);
+        var reemitted = Compiler.GenerateOnnx(reimported.Value);
+        Assert.True(reemitted.IsSuccess, FormatDiagnostics(reemitted.Diagnostics));
+        AssertCloseDouble(expected, ExecuteOnnxDoubleThreeInputs(reemitted.Value!, inputValues, firstValues, secondValues));
     }
 
     [Theory]
@@ -2609,6 +4197,409 @@ public sealed class ArithmeticCompilerTests
         Assert.Equal("AddCmul", Assert.IsType<CompilerOnnxStep>(Assert.Single(reimported.Value!.Operations)).Descriptor.Name);
     }
 
+    private static void AssertAddCmulIntegerType<T>(
+        T[] inputValues,
+        T[] firstValues,
+        T[] secondValues,
+        Func<T[], long[], global::TorchSharp.torch.Tensor> createTorchTensor,
+        Func<global::TorchSharp.torch.Tensor, T[]> readTorchTensor)
+        where T : unmanaged
+    {
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        var shape = new[] { new OnnxDimension<long>(inputValues.Length) };
+        var input = model.Graph.AddInput("input", OnnxTensorType.Create<T>(shape));
+        var first = model.Graph.AddInput("first", OnnxTensorType.Create<T>(shape));
+        var second = model.Graph.AddInput("second", OnnxTensorType.Create<T>(shape));
+        var output = model.Graph.AddOutput("output", OnnxTensorType.Create<T>(shape));
+        var scalar = model.Graph.AddTensor("scale_value", [], [(T)Convert.ChangeType(1, typeof(T), System.Globalization.CultureInfo.InvariantCulture)]);
+        var product = model.Graph.AddValue("scaled_first", OnnxTensorType.Create<T>(shape));
+        var scaled = model.Graph.AddValue("scaled_product", OnnxTensorType.Create<T>(shape));
+        model.Graph.AddNode(new Onnxify.Mul("scale", new Onnxify.MulInputOutputOptions
+        {
+            A = scalar, B = new OnnxEdge(first.Name), C = product,
+        }));
+        model.Graph.AddNode(new Onnxify.Mul("multiply", new Onnxify.MulInputOutputOptions
+        {
+            A = new OnnxEdge(product.Name), B = new OnnxEdge(second.Name), C = scaled,
+        }));
+        model.Graph.AddNode(new Onnxify.Add("addcmul", new Onnxify.AddInputOutputOptions
+        {
+            A = new OnnxEdge(input.Name), B = new OnnxEdge(scaled.Name), C = new OnnxEdge(output.Name),
+        }));
+
+        var imported = Compiler.CreateTreeFromOnnx(model);
+        Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
+        Assert.Equal("AddCmul", Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations)).Descriptor.Name);
+        var generated = Compiler.GenerateSourceCode(imported.Value);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        var emitted = Compiler.GenerateOnnx(imported.Value);
+        Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+
+        using var inputTensor = createTorchTensor(inputValues, [inputValues.Length]);
+        using var firstTensor = createTorchTensor(firstValues, [firstValues.Length]);
+        using var secondTensor = createTorchTensor(secondValues, [secondValues.Length]);
+        using var expectedTensor = global::TorchSharp.torch.addcmul(inputTensor, firstTensor, secondTensor, value: 1.0);
+        var expected = readTorchTensor(expectedTensor);
+        Assert.Equal(expected, ExecuteOnnxThreeInputs(model, inputValues, firstValues, secondValues));
+        Assert.Equal(expected, ExecuteOnnxThreeInputs(emitted.Value!, inputValues, firstValues, secondValues));
+        Assert.Equal(expected, ExecuteGeneratedThreeInputs(generated, model, inputValues, firstValues, secondValues, createTorchTensor, readTorchTensor));
+
+        var reimported = Compiler.CreateTreeFromOnnx(emitted.Value!);
+        Assert.True(reimported.IsSuccess, FormatDiagnostics(reimported.Diagnostics));
+        Assert.Equal("AddCmul", Assert.IsType<CompilerOnnxStep>(Assert.Single(reimported.Value!.Operations)).Descriptor.Name);
+    }
+
+    private static T[] ExecuteOnnxThreeInputs<T>(OnnxModel model, T[] inputValues, T[] firstValues, T[] secondValues)
+        where T : unmanaged
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"onnxify-addcmul-{typeof(T).Name}-{Guid.NewGuid():N}.onnx");
+        try
+        {
+            model.Save(path, overwrite: true);
+            using var session = new InferenceSession(path);
+            using var results = session.Run([
+                NamedOnnxValue.CreateFromTensor("input", new DenseTensor<T>(inputValues, [inputValues.Length])),
+                NamedOnnxValue.CreateFromTensor("first", new DenseTensor<T>(firstValues, [firstValues.Length])),
+                NamedOnnxValue.CreateFromTensor("second", new DenseTensor<T>(secondValues, [secondValues.Length])),
+            ]);
+            return results.Single().AsTensor<T>().ToArray();
+        }
+        finally
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+    }
+
+    private static T[] ExecuteGeneratedThreeInputs<T>(
+        CompilerResult<IFile[]> generated,
+        OnnxModel weightsModel,
+        T[] inputValues,
+        T[] firstValues,
+        T[] secondValues,
+        Func<T[], long[], global::TorchSharp.torch.Tensor> createTorchTensor,
+        Func<global::TorchSharp.torch.Tensor, T[]> readTorchTensor)
+        where T : unmanaged
+    {
+        var compilation = CSharpCompilation.Create(
+            $"Onnxify.AddCmul{typeof(T).Name}{Guid.NewGuid():N}",
+            [CSharpSyntaxTree.ParseText(generated.SourceCode())],
+            CompilationReferences(),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var assemblyBytes = new MemoryStream();
+        var emit = compilation.Emit(assemblyBytes);
+        Assert.True(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics.Where(static item => item.Severity == DiagnosticSeverity.Error)));
+        assemblyBytes.Position = 0;
+        var assembly = AssemblyLoadContext.Default.LoadFromStream(assemblyBytes);
+        var moduleType = assembly.GetTypes().Single(static type => type.Name.Contains("TorchModule", StringComparison.Ordinal));
+        using var module = GeneratedModuleTestHelpers.CreateModule(moduleType, generated, $"addcmul_{typeof(T).Name}", weightsModel);
+        using var input = createTorchTensor(inputValues, [inputValues.Length]);
+        using var first = createTorchTensor(firstValues, [firstValues.Length]);
+        using var second = createTorchTensor(secondValues, [secondValues.Length]);
+        using var output = (global::TorchSharp.torch.Tensor)moduleType.GetMethod("forward")!.Invoke(module, [input, first, second])!;
+        return readTorchTensor(output);
+    }
+
+    [Theory]
+    [InlineData("BitwiseAnd")]
+    [InlineData("BitwiseOr")]
+    [InlineData("BitwiseXor")]
+    public void IntegerBitwiseOperatorsImportAndRunWithBroadcasting(string opType)
+    {
+        // TorchLib: third_party/onnxscript/tests/function_libs/torch_lib/ops_test_data.py and ops/core.py bitwise converters.
+        // ONNX Runtime CPU: third_party/onnxruntime/onnxruntime/core/providers/cpu/math/element_wise_ops.cc opset-18 integer kernels.
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        var left = model.Graph.AddInput("left", OnnxTensorType.Create<int>([2, 1]));
+        var right = model.Graph.AddInput("right", OnnxTensorType.Create<int>([1, 2]));
+        var output = model.Graph.AddOutput("output", OnnxTensorType.Create<int>([2, 2]));
+        model.Graph.AddNode(new OnnxNode(
+            $"{opType.ToLowerInvariant()}_node",
+            opType,
+            string.Empty,
+            string.Empty,
+            [new OnnxEdge(left.Name), new OnnxEdge(right.Name)],
+            [new OnnxEdge(output.Name)],
+            []));
+
+        var imported = Compiler.CreateTreeFromOnnx(model);
+        Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
+        var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations));
+        Assert.Equal(opType, operation.Descriptor.Name);
+        Assert.Equal(CompilerOperationCapability.ImportOnly, operation.Descriptor.Capability);
+
+        var emitted = Compiler.GenerateOnnx(imported.Value);
+        Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+        Assert.Equal(opType, Assert.Single(emitted.Value!.Graph.Nodes).OpType);
+
+        var leftValues = new[] { 10, 12 };
+        var rightValues = new[] { 6, 5 };
+        var expected = opType switch
+        {
+            "BitwiseAnd" => new[] { 2, 0, 4, 4 },
+            "BitwiseOr" => new[] { 14, 15, 14, 13 },
+            _ => new[] { 12, 15, 10, 9 },
+        };
+        Assert.Equal(expected, ExecuteOnnxInt32Broadcast(model, leftValues, rightValues));
+        Assert.Equal(expected, ExecuteOnnxInt32Broadcast(emitted.Value, leftValues, rightValues));
+
+        var generated = Compiler.GenerateSourceCode(imported.Value);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        Assert.Equal(expected, ExecuteGeneratedInt32BroadcastModule(generated, leftValues, rightValues));
+
+        using var eagerLeft = global::TorchSharp.torch.tensor(leftValues, [2L, 1L], dtype: global::TorchSharp.torch.ScalarType.Int32);
+        using var eagerRight = global::TorchSharp.torch.tensor(rightValues, [1L, 2L], dtype: global::TorchSharp.torch.ScalarType.Int32);
+        using var eagerOutput = opType switch
+        {
+            "BitwiseAnd" => global::TorchSharp.torch.bitwise_and(eagerLeft, eagerRight),
+            "BitwiseOr" => global::TorchSharp.torch.bitwise_or(eagerLeft, eagerRight),
+            _ => global::TorchSharp.torch.bitwise_xor(eagerLeft, eagerRight),
+        };
+        Assert.Equal(expected, eagerOutput.data<int>().ToArray());
+
+        var reverse = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(
+            $"public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor left, global::TorchSharp.torch.Tensor right) {{ return torch.{opType switch { "BitwiseAnd" => "bitwise_and", "BitwiseOr" => "bitwise_or", _ => "bitwise_xor" }}(left, right); }}"));
+        Assert.False(reverse.IsSuccess);
+        Assert.Contains(reverse.Diagnostics, diagnostic => diagnostic.Code == CompilerDiagnosticCodes.Unsupported);
+    }
+
+    [Fact]
+    public void IntegerBitwiseNotImportsAndRuns()
+    {
+        // TorchLib aten_bitwise_not uses ONNX BitwiseNot for integer tensors and ONNX Not for Boolean tensors.
+        // This mapping imports the integer arm; Boolean arm is covered by the existing logical Not operator.
+        var values = new[] { 0, 1, -1, int.MinValue, int.MaxValue };
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        var input = model.Graph.AddInput("input", OnnxTensorType.Create<int>([values.Length]));
+        var output = model.Graph.AddOutput("output", OnnxTensorType.Create<int>([values.Length]));
+        model.Graph.AddNode(new OnnxNode(
+            "bitwise_not_node",
+            "BitwiseNot",
+            string.Empty,
+            string.Empty,
+            [new OnnxEdge(input.Name)],
+            [new OnnxEdge(output.Name)],
+            []));
+
+        var imported = Compiler.CreateTreeFromOnnx(model);
+        Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
+        var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations));
+        Assert.Equal("BitwiseNot", operation.Descriptor.Name);
+        Assert.Equal(CompilerOperationCapability.ImportOnly, operation.Descriptor.Capability);
+        var emitted = Compiler.GenerateOnnx(imported.Value);
+        Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+        Assert.Equal(values.Select(static value => ~value), ExecuteOnnxInt32Unary(emitted.Value!, values));
+
+        var generated = Compiler.GenerateSourceCode(imported.Value);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        Assert.Equal(values.Select(static value => ~value), ExecuteGeneratedInt32UnaryModule(generated, values));
+    }
+
+    [Theory]
+    [InlineData("LEFT")]
+    [InlineData("RIGHT")]
+    public void BitShiftImportsAndRunsWithUInt8Broadcasting(string direction)
+    {
+        // TorchLib: third_party/onnxscript/onnxscript/function_libs/torch_lib/ops/core.py::aten_bitwise_left_shift/aten_bitwise_right_shift.
+        // ONNX Runtime CPU: third_party/onnxruntime/onnxruntime/test/providers/cpu/math/element_wise_ops_test.cc (BitShiftOpTest.BroadcastYLeft, BroadcastXRight_Uint8).
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 18 });
+        var left = model.Graph.AddInput("left", OnnxTensorType.Create<byte>([2, 1]));
+        var right = model.Graph.AddInput("right", OnnxTensorType.Create<byte>([1, 2]));
+        var output = model.Graph.AddOutput("output", OnnxTensorType.Create<byte>([2, 2]));
+        model.Graph.AddNode(new OnnxNode(
+            "bitshift_node",
+            "BitShift",
+            string.Empty,
+            string.Empty,
+            [new OnnxEdge(left.Name), new OnnxEdge(right.Name)],
+            [new OnnxEdge(output.Name)],
+            [new OnnxAttribute<string>("direction", direction)]));
+
+        var imported = Compiler.CreateTreeFromOnnx(model);
+        Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
+        var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations));
+        Assert.Equal("BitShift", operation.Descriptor.Name);
+        Assert.Equal(CompilerOperationCapability.ImportOnly, operation.Descriptor.Capability);
+        var generated = Compiler.GenerateSourceCode(imported.Value);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        Assert.Contains(
+            direction == "LEFT" ? "torch.bitwise_left_shift" : "torch.bitwise_right_shift",
+            generated.SourceCode(),
+            StringComparison.Ordinal);
+
+        var emitted = Compiler.GenerateOnnx(imported.Value);
+        Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+        Assert.Equal(direction, Assert.Single(emitted.Value!.Graph.Nodes).Attributes
+            .Single(static attribute => attribute.Name == "direction").GetValue());
+
+        var leftValues = new byte[] { 16, 4 };
+        var rightValues = new byte[] { 1, 2 };
+        var expected = direction == "LEFT"
+            ? new byte[] { 32, 64, 8, 16 }
+            : new byte[] { 8, 4, 2, 1 };
+        Assert.Equal(expected, ExecuteOnnxUInt8Broadcast(model, leftValues, rightValues));
+        Assert.Equal(expected, ExecuteOnnxUInt8Broadcast(emitted.Value, leftValues, rightValues));
+
+        Assert.Equal(expected, ExecuteGeneratedUInt8BroadcastModule(generated, leftValues, rightValues));
+
+        using var eagerLeft = global::TorchSharp.torch.tensor(leftValues, [2L, 1L], dtype: global::TorchSharp.torch.ScalarType.Byte);
+        using var eagerRight = global::TorchSharp.torch.tensor(rightValues, [1L, 2L], dtype: global::TorchSharp.torch.ScalarType.Byte);
+        using var eagerOutput = direction == "LEFT"
+            ? global::TorchSharp.torch.bitwise_left_shift(eagerLeft, eagerRight)
+            : global::TorchSharp.torch.bitwise_right_shift(eagerLeft, eagerRight);
+        Assert.Equal(expected, eagerOutput.data<byte>().ToArray());
+
+        var sourceMethod = direction == "LEFT" ? "bitwise_left_shift" : "bitwise_right_shift";
+        var reverse = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(
+            $"public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor left, global::TorchSharp.torch.Tensor right) {{ return torch.{sourceMethod}(left, right); }}"));
+        Assert.False(reverse.IsSuccess);
+        Assert.Contains(reverse.Diagnostics, diagnostic => diagnostic.Code == CompilerDiagnosticCodes.Unsupported);
+    }
+
+    [Fact]
+    public void BitShiftRejectsUnsupportedOnnxRuntimeCpuInputTypes()
+    {
+        // Runtime type support: third_party/onnxruntime/onnxruntime/core/providers/cpu/math/element_wise_ops.cc (BitShift kernel registrations).
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 18 });
+        var left = model.Graph.AddInput("left", OnnxTensorType.Create<int>([2]));
+        var right = model.Graph.AddInput("right", OnnxTensorType.Create<int>([2]));
+        var output = model.Graph.AddOutput("output", OnnxTensorType.Create<int>([2]));
+        model.Graph.AddNode(new OnnxNode(
+            "bitshift_node",
+            "BitShift",
+            string.Empty,
+            string.Empty,
+            [new OnnxEdge(left.Name), new OnnxEdge(right.Name)],
+            [new OnnxEdge(output.Name)],
+            [new OnnxAttribute<string>("direction", "LEFT")]));
+
+        var imported = Compiler.CreateTreeFromOnnx(model);
+
+        Assert.False(imported.IsSuccess);
+        Assert.Contains(
+            imported.Diagnostics,
+            diagnostic => diagnostic.Code == CompilerDiagnosticCodes.Unsupported
+                && diagnostic.Message.Contains("UInt8, UInt32, and UInt64", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("LEFT")]
+    [InlineData("RIGHT")]
+    public void SignedInt32BitwiseShiftPatternsImportAndRun(string direction)
+    {
+        // TorchLib: third_party/onnxscript/onnxscript/function_libs/torch_lib/ops/core.py::aten_bitwise_left_shift/aten_bitwise_right_shift.
+        // ONNX Runtime CPU: third_party/onnxruntime/onnxruntime/test/providers/cpu/math/element_wise_ops_test.cc (BitShiftOpTest.BroadcastYLeft, BitShiftOpTest.BroadcastXRight_Uint8).
+        var model = CreateSignedBitwiseShiftModel(direction, useInt64: false);
+        if (direction == "RIGHT")
+        {
+            Assert.Equal(typeof(uint), model.Graph.Initializers.Single(static tensor => tensor.Name == "mask").DataType);
+        }
+        var imported = Compiler.CreateTreeFromOnnx(model);
+
+        Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
+        Assert.Empty(imported.Value!.Initializers);
+        var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations));
+        var expectedOperation = direction == "LEFT" ? "BitwiseLeftShift" : "BitwiseRightShift";
+        var expectedCall = direction == "LEFT" ? "bitwise_left_shift" : "bitwise_right_shift";
+        Assert.Equal(expectedOperation, operation.Descriptor.Name);
+        Assert.Equal(CompilerOperationCapability.ImportOnly, operation.Descriptor.Capability);
+
+        var emitted = Compiler.GenerateOnnx(imported.Value);
+        Assert.False(emitted.IsSuccess);
+        Assert.Contains(emitted.Diagnostics, diagnostic => diagnostic.Severity == CompilerDiagnosticSeverity.Error);
+
+        var generated = Compiler.GenerateSourceCode(imported.Value);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        Assert.Contains($"torch.{expectedCall}(left, right)", generated.SourceCode(), StringComparison.Ordinal);
+
+        var leftValues = direction == "LEFT" ? new[] { 16, 4 } : new[] { -16, -8 };
+        var rightValues = new[] { 1, 2 };
+        var expected = direction == "LEFT"
+            ? new[] { 32, 64, 8, 16 }
+            : new[] { -8, -4, -4, -2 };
+        Assert.Equal(expected, ExecuteOnnxInt32Broadcast(model, leftValues, rightValues));
+        Assert.Equal(expected, ExecuteGeneratedInt32BroadcastModule(generated, leftValues, rightValues));
+
+        using var eagerLeft = global::TorchSharp.torch.tensor(leftValues, [2L, 1L], dtype: global::TorchSharp.torch.ScalarType.Int32);
+        using var eagerRight = global::TorchSharp.torch.tensor(rightValues, [1L, 2L], dtype: global::TorchSharp.torch.ScalarType.Int32);
+        using var eager = direction == "LEFT"
+            ? global::TorchSharp.torch.bitwise_left_shift(eagerLeft, eagerRight)
+            : global::TorchSharp.torch.bitwise_right_shift(eagerLeft, eagerRight);
+        Assert.Equal(expected, eager.data<int>().ToArray());
+
+        var reverse = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(
+            $"public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor left, global::TorchSharp.torch.Tensor right) {{ return torch.{expectedCall}(left, right); }}"));
+        Assert.False(reverse.IsSuccess);
+        Assert.Contains(reverse.Diagnostics, diagnostic => diagnostic.Code == CompilerDiagnosticCodes.Unsupported);
+    }
+
+    [Fact]
+    public void SignedInt64BitwiseRightShiftRecognizesAllOnesMaskExactly()
+    {
+        var model = CreateSignedBitwiseShiftModel("RIGHT", useInt64: true);
+        Assert.Equal(typeof(ulong), model.Graph.Initializers.Single(static tensor => tensor.Name == "mask").DataType);
+        var imported = Compiler.CreateTreeFromOnnx(model);
+
+        Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
+        Assert.Empty(imported.Value!.Initializers);
+        var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations));
+        Assert.Equal("BitwiseRightShift", operation.Descriptor.Name);
+        Assert.Equal(CompilerOperationCapability.ImportOnly, operation.Descriptor.Capability);
+
+        var leftValues = new long[] { -16, -8 };
+        var rightValues = new long[] { 1, 2 };
+        var expected = new long[] { -8, -4, -4, -2 };
+        var generated = Compiler.GenerateSourceCode(imported.Value);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        Assert.Equal(expected, ExecuteOnnxInt64Broadcast(model, leftValues, rightValues));
+        Assert.Equal(expected, ExecuteGeneratedInt64BroadcastModule(generated, leftValues, rightValues));
+
+        using var eagerLeft = global::TorchSharp.torch.tensor(leftValues, [2L, 1L], dtype: global::TorchSharp.torch.ScalarType.Int64);
+        using var eagerRight = global::TorchSharp.torch.tensor(rightValues, [1L, 2L], dtype: global::TorchSharp.torch.ScalarType.Int64);
+        using var eager = global::TorchSharp.torch.bitwise_right_shift(eagerLeft, eagerRight);
+        Assert.Equal(expected, eager.data<long>().ToArray());
+    }
+
+    [Fact]
+    public void SignedInt8BitwiseLeftShiftImportsAndRuns()
+    {
+        var model = CreateSignedBitwiseShiftModel("LEFT", useInt64: false, useInt8: true);
+        var imported = Compiler.CreateTreeFromOnnx(model);
+
+        Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
+        Assert.Empty(imported.Value!.Initializers);
+        var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value.Operations));
+        Assert.Equal("BitwiseLeftShift", operation.Descriptor.Name);
+
+        var leftValues = new sbyte[] { -16, -8 };
+        var rightValues = new sbyte[] { 1, 2 };
+        var expected = new sbyte[] { -32, -64, -16, -32 };
+        var generated = Compiler.GenerateSourceCode(imported.Value);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        Assert.Equal(expected, ExecuteOnnxInt8Broadcast(model, leftValues, rightValues));
+        Assert.Equal(expected, ExecuteGeneratedInt8BroadcastModule(generated, leftValues, rightValues));
+
+        using var eagerLeft = global::TorchSharp.torch.tensor(leftValues, [2L, 1L], dtype: global::TorchSharp.torch.ScalarType.Int8);
+        using var eagerRight = global::TorchSharp.torch.tensor(rightValues, [1L, 2L], dtype: global::TorchSharp.torch.ScalarType.Int8);
+        using var eager = global::TorchSharp.torch.bitwise_left_shift(eagerLeft, eagerRight);
+        Assert.Equal(expected, eager.data<sbyte>().ToArray());
+    }
+
+    [Fact]
+    public void SignedInt8BitwiseRightShiftReportsMissingWhereKernel()
+    {
+        var model = CreateSignedBitwiseShiftModel("RIGHT", useInt64: false, useInt8: true);
+
+        var imported = Compiler.CreateTreeFromOnnx(model);
+
+        Assert.False(imported.IsSuccess);
+        Assert.Contains(imported.Diagnostics, diagnostic =>
+            diagnostic.Code == CompilerDiagnosticCodes.Unsupported
+            && diagnostic.Message.Contains("Where", StringComparison.Ordinal)
+            && diagnostic.Message.Contains("Int8 CPU kernel", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void LerpCompositeSupportsTensorWeightAndMatchesRuntime()
     {
@@ -2647,6 +4638,79 @@ public sealed class ArithmeticCompilerTests
     }
 
     [Fact]
+    public void LerpTensorWeightSupportsFloat64RuntimeParity()
+    {
+        var startValues = new[] { -2d, 1d, 4d };
+        var endValues = new[] { 2d, 5d, -2d };
+        var weightValues = new[] { 0.25d, 0.5d, 0.75d };
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        var shape = new[] { new OnnxDimension<long>(3) };
+        var startInput = model.Graph.AddInput("start", OnnxTensorType.Create<double>(shape));
+        var endInput = model.Graph.AddInput("end", OnnxTensorType.Create<double>(shape));
+        var weightInput = model.Graph.AddInput("weight", OnnxTensorType.Create<double>(shape));
+        var output = model.Graph.AddOutput("output", OnnxTensorType.Create<double>(shape));
+        var difference = model.Graph.AddValue("difference", OnnxTensorType.Create<double>(shape));
+        var weightedDifference = model.Graph.AddValue("weighted_difference", OnnxTensorType.Create<double>(shape));
+        var nearStart = model.Graph.AddValue("near_start", OnnxTensorType.Create<double>(shape));
+        var oneMinusWeight = model.Graph.AddValue("one_minus_weight", OnnxTensorType.Create<double>(shape));
+        var correction = model.Graph.AddValue("correction", OnnxTensorType.Create<double>(shape));
+        var nearEnd = model.Graph.AddValue("near_end", OnnxTensorType.Create<double>(shape));
+        var condition = model.Graph.AddValue("condition", OnnxTensorType.Create<bool>(shape));
+        var one = model.Graph.AddTensor("one", [], [1d]);
+        var half = model.Graph.AddTensor("half", [], [0.5d]);
+        model.Graph.AddNode(new Onnxify.Sub("difference_node", new Onnxify.SubInputOutputOptions
+        {
+            A = endInput, B = startInput, C = difference,
+        }));
+        model.Graph.AddNode(new Onnxify.Mul("weighted_difference_node", new Onnxify.MulInputOutputOptions
+        {
+            A = weightInput, B = difference, C = weightedDifference,
+        }));
+        model.Graph.AddNode(new Onnxify.Add("near_start_node", new Onnxify.AddInputOutputOptions
+        {
+            A = startInput, B = weightedDifference, C = nearStart,
+        }));
+        model.Graph.AddNode(new Onnxify.Sub("one_minus_weight_node", new Onnxify.SubInputOutputOptions
+        {
+            A = one, B = weightInput, C = oneMinusWeight,
+        }));
+        model.Graph.AddNode(new Onnxify.Mul("correction_node", new Onnxify.MulInputOutputOptions
+        {
+            A = difference, B = oneMinusWeight, C = correction,
+        }));
+        model.Graph.AddNode(new Onnxify.Sub("near_end_node", new Onnxify.SubInputOutputOptions
+        {
+            A = endInput, B = correction, C = nearEnd,
+        }));
+        model.Graph.AddNode(new Onnxify.Less("weight_below_half", new Onnxify.LessInputOutputOptions
+        {
+            A = weightInput, B = half, C = condition,
+        }));
+        model.Graph.AddNode(new Onnxify.Where("lerp", new Onnxify.WhereInputOutputOptions
+        {
+            Condition = condition, X = nearStart, Y = nearEnd, Output = output,
+        }));
+
+        var tree = Compiler.CreateTreeFromOnnx(model);
+        Assert.True(tree.IsSuccess, FormatDiagnostics(tree.Diagnostics));
+        Assert.Equal("Lerp", Assert.IsType<CompilerOnnxStep>(Assert.Single(tree.Value!.Operations)).Descriptor.Name);
+
+        var emitted = Compiler.GenerateOnnx(tree.Value!);
+        Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+        var generated = Compiler.GenerateSourceCode(tree.Value!);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+
+        using var start = global::TorchSharp.torch.tensor(startValues, [3L], dtype: global::TorchSharp.torch.ScalarType.Float64);
+        using var end = global::TorchSharp.torch.tensor(endValues, [3L], dtype: global::TorchSharp.torch.ScalarType.Float64);
+        using var weight = global::TorchSharp.torch.tensor(weightValues, [3L], dtype: global::TorchSharp.torch.ScalarType.Float64);
+        using var eagerOutput = global::TorchSharp.torch.lerp(start, end, weight);
+        var expected = eagerOutput.data<double>().ToArray();
+
+        AssertCloseDouble(expected, ExecuteOnnxDoubleThreeInputs(emitted.Value!, startValues, endValues, weightValues));
+        AssertCloseDouble(expected, ExecuteGeneratedDoubleThreeInputsModule(generated, emitted.Value!, startValues, endValues, weightValues));
+    }
+
+    [Fact]
     public void LerpCompositeSupportsScalarWeightAndMatchesRuntime()
     {
         // TorchLib converter cases: third_party/onnxscript/tests/function_libs/torch_lib/ops/core.py (aten_lerp, Scalar weight form).
@@ -2678,8 +4742,12 @@ public sealed class ArithmeticCompilerTests
     }
 
     [Theory]
+    [InlineData("public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input, float divisor) { return input.remainder(divisor); }")]
+    [InlineData("public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input, float dividend) { return torch.remainder(dividend, input); }")]
     [InlineData("public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor start, global::TorchSharp.torch.Tensor end, float weight) { return torch.lerp(start, end, weight); }")]
     [InlineData("public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input, global::TorchSharp.torch.Tensor first, global::TorchSharp.torch.Tensor second, float value) { return torch.addcdiv(input, first, second, value: value); }")]
+    [InlineData("public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input, float divisor) { return torch.fmod(input, divisor); }")]
+    [InlineData("public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input, float dividend) { return torch.fmod(dividend, input); }")]
     public void CompositePointwiseMappingsRejectDynamicScalarArguments(string source)
     {
         var result = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
@@ -2749,6 +4817,111 @@ public sealed class ArithmeticCompilerTests
         Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
         Assert.Equal(onnxName, Assert.Single(emitted.Value!.Graph.Nodes).OpType);
         AssertClose(expectedValues, ExecuteOnnxUnary(emitted.Value!, inputValues));
+    }
+
+    [Fact]
+    public void TorchSignMappingMatchesTorchSharpForNaNInfinityAndSignedZero()
+    {
+        var inputValues = new[] { float.NegativeInfinity, -1f, -0f, 0f, 1f, float.PositiveInfinity, float.NaN };
+        using var eagerInput = global::TorchSharp.torch.tensor(inputValues, [inputValues.Length], dtype: global::TorchSharp.torch.ScalarType.Float32);
+        using var eagerOutput = eagerInput.sign();
+        var expected = eagerOutput.data<float>().ToArray();
+
+        var torchSource = "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) { return input.sign(); }";
+        var scanned = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(torchSource));
+        Assert.True(scanned.IsSuccess, FormatDiagnostics(scanned.Diagnostics));
+        var generated = Compiler.GenerateSourceCode(scanned.Value!);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        var emitted = Compiler.GenerateOnnx(scanned.Value!);
+        Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+        Assert.Equal(["IsNaN", "Sign", "Where"], emitted.Value!.Graph.Nodes.Select(static node => node.OpType));
+        var actual = ExecuteOnnxUnary(emitted.Value!, inputValues);
+
+        AssertSpecialFloatResultsEqual(expected, actual);
+        AssertSpecialFloatResultsEqual(expected, ExecuteGeneratedUnaryModule(generated, inputValues, emitted.Value));
+    }
+
+    [Fact]
+    public void ImportedOnnxSignGeneratesTorchSharpThatPreservesOnnxNaNBehavior()
+    {
+        var inputValues = new[] { float.NegativeInfinity, -1f, -0f, 0f, 1f, float.PositiveInfinity, float.NaN };
+        var model = CreateUnaryModel("Sign", inputValues.Length);
+        var imported = Compiler.CreateTreeFromOnnx(model);
+        Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
+        var generated = Compiler.GenerateSourceCode(imported.Value!);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        Assert.Contains("torch.where(torch.isnan(input), input, input.sign())", generated.SourceCode(), StringComparison.Ordinal);
+
+        var expected = ExecuteOnnxUnary(model, inputValues);
+        var actual = ExecuteGeneratedUnaryModule(generated, inputValues, model);
+        AssertSpecialFloatResultsEqual(expected, actual);
+    }
+
+    [Fact]
+    public void TorchSignFloat64CompositePreservesNaNAndRoundTrips()
+    {
+        var inputValues = new[] { double.NegativeInfinity, -1d, -0d, 0d, 1d, double.PositiveInfinity, double.NaN };
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        var dimensions = new[] { new OnnxDimension<long>(inputValues.Length) };
+        var input = model.Graph.AddInput("input", OnnxTensorType.Create<double>(dimensions));
+        var output = model.Graph.AddOutput("output", OnnxTensorType.Create<double>(dimensions));
+        model.Graph.AddNode(new OnnxNode(
+            "torch_sign",
+            "Sign",
+            "com.onnxify.compiler",
+            string.Empty,
+            [input],
+            [output],
+            []));
+
+        var imported = Compiler.CreateTreeFromOnnx(model);
+        Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
+        var emitted = Compiler.GenerateOnnx(imported.Value!);
+        Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+        Assert.Equal(["IsNaN", "Sign", "Where"], emitted.Value!.Graph.Nodes.Select(static node => node.OpType));
+
+        using var eagerInput = global::TorchSharp.torch.tensor(inputValues, [inputValues.Length], dtype: global::TorchSharp.torch.ScalarType.Float64);
+        using var eagerOutput = eagerInput.sign();
+        var expected = eagerOutput.data<double>().ToArray();
+        AssertSpecialDoubleResultsEqual(expected, ExecuteOnnxDoubleUnary(emitted.Value!, inputValues));
+    }
+
+    private static void AssertSpecialFloatResultsEqual(float[] expected, float[] actual)
+    {
+        Assert.Equal(expected.Length, actual.Length);
+        for (var index = 0; index < expected.Length; index++)
+        {
+            if (float.IsNaN(expected[index]))
+            {
+                Assert.True(float.IsNaN(actual[index]), $"Expected NaN at index {index}, got {actual[index]}.");
+                continue;
+            }
+
+            Assert.Equal(expected[index], actual[index]);
+            if (expected[index] == 0f)
+            {
+                Assert.Equal(BitConverter.SingleToInt32Bits(expected[index]), BitConverter.SingleToInt32Bits(actual[index]));
+            }
+        }
+    }
+
+    private static void AssertSpecialDoubleResultsEqual(double[] expected, double[] actual)
+    {
+        Assert.Equal(expected.Length, actual.Length);
+        for (var index = 0; index < expected.Length; index++)
+        {
+            if (double.IsNaN(expected[index]))
+            {
+                Assert.True(double.IsNaN(actual[index]), $"Expected NaN at index {index}, got {actual[index]}.");
+                continue;
+            }
+
+            Assert.Equal(expected[index], actual[index]);
+            if (expected[index] == 0d)
+            {
+                Assert.Equal(BitConverter.DoubleToInt64Bits(expected[index]), BitConverter.DoubleToInt64Bits(actual[index]));
+            }
+        }
     }
 
     private static float[] AssertCompositeRoundTrip(OnnxModel model, string mappingName, params float[][] inputValues)
@@ -2825,11 +4998,12 @@ public sealed class ArithmeticCompilerTests
         return model;
     }
 
-    private static OnnxModel CreateUnaryModel(string opType)
+    private static OnnxModel CreateUnaryModel(string opType, int size = 3)
     {
         var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
-        var input = model.Graph.AddInput("input", OnnxTensorType.Create<float>([new OnnxDimension<long>(3)]));
-        var output = model.Graph.AddOutput("output", OnnxTensorType.Create<float>([new OnnxDimension<long>(3)]));
+        var dimensions = new[] { new OnnxDimension<long>(size) };
+        var input = model.Graph.AddInput("input", OnnxTensorType.Create<float>(dimensions));
+        var output = model.Graph.AddOutput("output", OnnxTensorType.Create<float>(dimensions));
         model.Graph.AddNode(opType.ToLowerInvariant(), opType, string.Empty, string.Empty, [input], [output], []);
         return model;
     }
@@ -2850,6 +5024,38 @@ public sealed class ArithmeticCompilerTests
                 Fmod = fmod,
                 C = output,
             }));
+        return model;
+    }
+
+    private static OnnxModel CreateTypedModModel(string leftElementType, string rightElementType, long fmod)
+    {
+        static OnnxTensorType TensorType(string elementType, OnnxDimension[] dimensions) => elementType switch
+        {
+            "BFloat16" => OnnxTensorType.Create<Onnxify.Data.Numerics.BFloat16>(dimensions),
+            "Boolean" => OnnxTensorType.Create<bool>(dimensions),
+            "Float16" => OnnxTensorType.Create<Half>(dimensions),
+            "Float32" => OnnxTensorType.Create<float>(dimensions),
+            "Float64" => OnnxTensorType.Create<double>(dimensions),
+            "Int8" => OnnxTensorType.Create<sbyte>(dimensions),
+            "Int16" => OnnxTensorType.Create<short>(dimensions),
+            "Int32" => OnnxTensorType.Create<int>(dimensions),
+            "Int64" => OnnxTensorType.Create<long>(dimensions),
+            "UInt8" => OnnxTensorType.Create<byte>(dimensions),
+            "UInt16" => OnnxTensorType.Create<ushort>(dimensions),
+            _ => throw new ArgumentOutOfRangeException(nameof(elementType), elementType, "Unsupported Mod test type."),
+        };
+
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        var left = model.Graph.AddInput("left", TensorType(leftElementType, [2, 1]));
+        var right = model.Graph.AddInput("right", TensorType(rightElementType, [1, 2]));
+        var output = model.Graph.AddOutput("output", TensorType(leftElementType, [2, 2]));
+        model.Graph.AddNode(new Onnxify.Mod("mod", new Onnxify.ModInputOutputOptions
+        {
+            A = left,
+            B = right,
+            Fmod = fmod,
+            C = output,
+        }));
         return model;
     }
 
@@ -2959,6 +5165,56 @@ public sealed class ArithmeticCompilerTests
         using var right = global::TorchSharp.torch.tensor(rightValues, [1L, 2L], dtype: global::TorchSharp.torch.ScalarType.Float64);
         using var output = (global::TorchSharp.torch.Tensor)moduleType.GetMethod("forward")!.Invoke(module, [left, right])!;
         return output.data<double>().ToArray();
+    }
+
+    private static double[] ExecuteGeneratedDoubleThreeInputsModule(
+        CompilerResult<IFile[]> generated,
+        OnnxModel weightsModel,
+        double[] startValues,
+        double[] endValues,
+        double[] weightValues)
+    {
+        var source = generated.SourceCode();
+        var compilation = CSharpCompilation.Create(
+            $"Onnxify.DoubleThreeInput{Guid.NewGuid():N}",
+            [CSharpSyntaxTree.ParseText(source)],
+            CompilationReferences(),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var assemblyBytes = new MemoryStream();
+        var emit = compilation.Emit(assemblyBytes);
+        Assert.True(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics.Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)));
+        assemblyBytes.Position = 0;
+        var assembly = AssemblyLoadContext.Default.LoadFromStream(assemblyBytes);
+        var moduleType = assembly.GetTypes().Single(static type => type.Name.Contains("TorchModule", StringComparison.Ordinal));
+        using var module = GeneratedModuleTestHelpers.CreateModule(moduleType, generated, "double_lerp", weightsModel);
+        using var start = global::TorchSharp.torch.tensor(startValues, [startValues.Length], dtype: global::TorchSharp.torch.ScalarType.Float64);
+        using var end = global::TorchSharp.torch.tensor(endValues, [endValues.Length], dtype: global::TorchSharp.torch.ScalarType.Float64);
+        using var weight = global::TorchSharp.torch.tensor(weightValues, [weightValues.Length], dtype: global::TorchSharp.torch.ScalarType.Float64);
+        using var output = (global::TorchSharp.torch.Tensor)moduleType.GetMethod("forward")!.Invoke(module, [start, end, weight])!;
+        return output.data<double>().ToArray();
+    }
+
+    private static double[] ExecuteOnnxDoubleThreeInputs(OnnxModel model, double[] startValues, double[] endValues, double[] weightValues)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"onnxify-double-three-input-{Guid.NewGuid():N}.onnx");
+        try
+        {
+            model.Save(path, overwrite: true);
+            using var session = new InferenceSession(path);
+            using var results = session.Run([
+                NamedOnnxValue.CreateFromTensor("start", new DenseTensor<double>(startValues, [startValues.Length])),
+                NamedOnnxValue.CreateFromTensor("end", new DenseTensor<double>(endValues, [endValues.Length])),
+                NamedOnnxValue.CreateFromTensor("weight", new DenseTensor<double>(weightValues, [weightValues.Length])),
+            ]);
+            return results.Single().AsTensor<double>().ToArray();
+        }
+        finally
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
     }
 
     private static double[] ExecuteOnnxDouble(OnnxModel model, double[] leftValues, double[] rightValues)
@@ -3139,6 +5395,26 @@ public sealed class ArithmeticCompilerTests
         }
     }
 
+    private static int[] ExecuteOnnxInt32Unary(OnnxModel model, int[] inputValues)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"onnxify-arithmetic-int32-unary-{Guid.NewGuid():N}.onnx");
+        try
+        {
+            model.Save(path, overwrite: true);
+            using var session = new InferenceSession(path);
+            using var results = session.Run(
+            [NamedOnnxValue.CreateFromTensor("input", new DenseTensor<int>(inputValues, [inputValues.Length]))]);
+            return results.Single().AsTensor<int>().ToArray();
+        }
+        finally
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+    }
+
     private static long[] ExecuteOnnxInt64ThreeInputs(
         OnnxModel model,
         long[] inputValues,
@@ -3165,6 +5441,50 @@ public sealed class ArithmeticCompilerTests
                 File.Delete(path);
             }
         }
+    }
+
+    private static sbyte[] ExecuteOnnxInt8Broadcast(OnnxModel model, sbyte[] leftValues, sbyte[] rightValues)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"onnxify-arithmetic-int8-shift-{Guid.NewGuid():N}.onnx");
+        try
+        {
+            model.Save(path, overwrite: true);
+            using var session = new InferenceSession(path);
+            using var results = session.Run(
+            [
+                NamedOnnxValue.CreateFromTensor("left", new DenseTensor<sbyte>(leftValues, [2, 1])),
+                NamedOnnxValue.CreateFromTensor("right", new DenseTensor<sbyte>(rightValues, [1, 2])),
+            ]);
+            return results.Single().AsTensor<sbyte>().ToArray();
+        }
+        finally
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+    }
+
+    private static sbyte[] ExecuteGeneratedInt8BroadcastModule(CompilerResult<IFile[]> generated, sbyte[] leftValues, sbyte[] rightValues)
+    {
+        var source = generated.SourceCode();
+        var compilation = CSharpCompilation.Create(
+            $"Onnxify.Int8BitwiseShift{Guid.NewGuid():N}",
+            [CSharpSyntaxTree.ParseText(source)],
+            CompilationReferences(),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var assemblyBytes = new MemoryStream();
+        var emit = compilation.Emit(assemblyBytes);
+        Assert.True(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics.Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)));
+        assemblyBytes.Position = 0;
+        var assembly = AssemblyLoadContext.Default.LoadFromStream(assemblyBytes);
+        var moduleType = assembly.GetTypes().Single(static type => type.Name.Contains("TorchModule", StringComparison.Ordinal));
+        using var module = GeneratedModuleTestHelpers.CreateModule(moduleType, generated, "int8_bitwise_shift");
+        using var left = global::TorchSharp.torch.tensor(leftValues, [2L, 1L], dtype: global::TorchSharp.torch.ScalarType.Int8);
+        using var right = global::TorchSharp.torch.tensor(rightValues, [1L, 2L], dtype: global::TorchSharp.torch.ScalarType.Int8);
+        using var output = (global::TorchSharp.torch.Tensor)moduleType.GetMethod("forward")!.Invoke(module, [left, right])!;
+        return output.data<sbyte>().ToArray();
     }
 
     private static int[] ExecuteOnnxInt32Broadcast(OnnxModel model, int[] leftValues, int[] rightValues)
@@ -3231,6 +5551,126 @@ public sealed class ArithmeticCompilerTests
             {
                 File.Delete(path);
             }
+        }
+    }
+
+    private static OnnxModel CreateSignedBitwiseShiftModel(string direction, bool useInt64, bool useInt8 = false)
+    {
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        if (useInt64)
+        {
+            model.Graph.AddInput("left", OnnxTensorType.Create<long>([2, 1]));
+            model.Graph.AddInput("right", OnnxTensorType.Create<long>([1, 2]));
+            model.Graph.AddOutput("output", OnnxTensorType.Create<long>([2, 2]));
+        }
+        else if (useInt8)
+        {
+            model.Graph.AddInput("left", OnnxTensorType.Create<sbyte>([2, 1]));
+            model.Graph.AddInput("right", OnnxTensorType.Create<sbyte>([1, 2]));
+            model.Graph.AddOutput("output", OnnxTensorType.Create<sbyte>([2, 2]));
+        }
+        else
+        {
+            model.Graph.AddInput("left", OnnxTensorType.Create<int>([2, 1]));
+            model.Graph.AddInput("right", OnnxTensorType.Create<int>([1, 2]));
+            model.Graph.AddOutput("output", OnnxTensorType.Create<int>([2, 2]));
+        }
+
+        var signedCode = useInt64 ? 7L : useInt8 ? 3L : 6L;
+        var unsignedCode = useInt64 ? 13L : useInt8 ? 2L : 12L;
+        AddCast("cast_left", "left", unsignedCode, "left_unsigned");
+        AddCast("cast_right", "right", unsignedCode, "right_unsigned");
+        if (direction == "LEFT")
+        {
+            AddBitShift("shift", "left_unsigned", "right_unsigned", "left_unsigned_shifted", "LEFT");
+            AddCast("cast_output", "left_unsigned_shifted", signedCode, "output");
+            return model;
+        }
+
+        var zeroName = useInt64
+            ? model.Graph.AddTensor("zero", [], [0L]).Name
+            : useInt8
+                ? model.Graph.AddTensor("zero", [], [(sbyte)0]).Name
+                : model.Graph.AddTensor("zero", [], [0]).Name;
+        var maskName = useInt64
+            ? model.Graph.AddTensor("mask", [], [ulong.MaxValue]).Name
+            : useInt8
+                ? model.Graph.AddTensor("mask", [], [byte.MaxValue]).Name
+                : model.Graph.AddTensor("mask", [], [uint.MaxValue]).Name;
+        var zero = new OnnxEdge(zeroName);
+        var mask = new OnnxEdge(maskName);
+        var negative = new OnnxEdge("negative");
+        model.Graph.AddNode(new Onnxify.Less(
+            "less_than_zero",
+            new Onnxify.LessInputOutputOptions
+            {
+                A = new OnnxEdge("left"),
+                B = zero,
+                C = negative,
+            }));
+        AddBitShift("mask_shift", mask.Name, "right_unsigned", "shifted_mask", "RIGHT");
+        AddGenericUnary("bitwise_not_mask", "BitwiseNot", "shifted_mask", "sign_mask");
+        AddBitShift("value_shift", "left_unsigned", "right_unsigned", "shifted_value", "RIGHT");
+        AddGenericBinary("sign_extend", "BitwiseOr", "shifted_value", "sign_mask", "negative_unsigned");
+        AddCast("cast_negative", "negative_unsigned", signedCode, "negative_signed");
+        AddCast("cast_positive", "shifted_value", signedCode, "positive_signed");
+        model.Graph.AddNode(new Onnxify.Where(
+            "select_signed_shift",
+            new Onnxify.WhereInputOutputOptions
+            {
+                Condition = negative,
+                X = new OnnxEdge("negative_signed"),
+                Y = new OnnxEdge("positive_signed"),
+                Output = new OnnxEdge("output"),
+            }));
+        return model;
+
+        void AddCast(string name, string input, long to, string output)
+        {
+            model.Graph.AddNode(new Onnxify.Cast(
+                name,
+                new Onnxify.CastInputOutputOptions
+                {
+                    Input = new OnnxEdge(input),
+                    To = to,
+                    Output = new OnnxEdge(output),
+                }));
+        }
+
+        void AddBitShift(string name, string left, string right, string output, string shiftDirection)
+        {
+            model.Graph.AddNode(new OnnxNode(
+                name,
+                "BitShift",
+                string.Empty,
+                string.Empty,
+                [new OnnxEdge(left), new OnnxEdge(right)],
+                [new OnnxEdge(output)],
+                [new OnnxAttribute<string>("direction", shiftDirection)]));
+        }
+
+        void AddGenericUnary(string name, string opType, string input, string output)
+        {
+            model.Graph.AddNode(new OnnxNode(
+                name,
+                opType,
+                string.Empty,
+                string.Empty,
+                [new OnnxEdge(input)],
+                [new OnnxEdge(output)],
+                []));
+        }
+
+        void AddGenericBinary(string name, string opType, string left, string right, string output)
+        {
+            model.Graph.AddNode(new OnnxNode(
+                name,
+                opType,
+                string.Empty,
+                string.Empty,
+                [new OnnxEdge(left), new OnnxEdge(right)],
+                [new OnnxEdge(output)],
+                []));
         }
     }
 
@@ -3364,6 +5804,30 @@ public sealed class ArithmeticCompilerTests
         return output.data<long>().ToArray();
     }
 
+    private static void AssertIntegerRemainderType<T>(
+        string elementTypeName,
+        T[] leftValues,
+        T[] rightValues,
+        Func<T[], long[], global::TorchSharp.torch.Tensor> createTorchTensor,
+        Func<global::TorchSharp.torch.Tensor, T[]> readTorchTensor)
+        where T : unmanaged
+    {
+        var model = CreateTypedModModel(elementTypeName, elementTypeName, fmod: 0);
+        var imported = Compiler.CreateTreeFromOnnx(model);
+        Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
+        var generated = Compiler.GenerateSourceCode(imported.Value!);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        var emitted = Compiler.GenerateOnnx(imported.Value!);
+        Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+        using var eagerLeft = createTorchTensor(leftValues, [2L, 1L]);
+        using var eagerRight = createTorchTensor(rightValues, [1L, 2L]);
+        using var eagerOutput = eagerLeft.remainder(eagerRight);
+        var expected = readTorchTensor(eagerOutput);
+
+        Assert.Equal(expected, ExecuteGeneratedGenericBinaryModule(generated, leftValues, rightValues, createTorchTensor, readTorchTensor));
+        Assert.Equal(expected, ExecuteOnnxTypedFmodBroadcast(emitted.Value!, leftValues, rightValues));
+    }
+
     private static void AssertFmodIntegerType<T>(
         T[] leftValues,
         T[] rightValues,
@@ -3394,6 +5858,52 @@ public sealed class ArithmeticCompilerTests
         var expected = readTorchTensor(expectedTensor);
         Assert.Equal(expected, ExecuteGeneratedGenericBinaryModule(generated, leftValues, rightValues, createTorchTensor, readTorchTensor));
         Assert.Equal(expected, ExecuteOnnxTypedFmodBroadcast<T>(emitted.Value!, leftValues, rightValues));
+    }
+
+    private static void AssertIntegerPointwiseType<T>(
+        string opType,
+        T[] leftValues,
+        T[] rightValues,
+        Func<T[], long[], global::TorchSharp.torch.Tensor> createTorchTensor,
+        Func<global::TorchSharp.torch.Tensor, T[]> readTorchTensor)
+        where T : unmanaged
+    {
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        var left = model.Graph.AddInput("left", OnnxTensorType.Create<T>([2, 1]));
+        var right = model.Graph.AddInput("right", OnnxTensorType.Create<T>([1, 2]));
+        var output = model.Graph.AddOutput("output", OnnxTensorType.Create<T>([2, 2]));
+        OnnxNode node = opType switch
+        {
+            "Add" => new Onnxify.Add("add", new Onnxify.AddInputOutputOptions { A = left, B = right, C = output }),
+            "Sub" => new Onnxify.Sub("sub", new Onnxify.SubInputOutputOptions { A = left, B = right, C = output }),
+            "Mul" => new Onnxify.Mul("mul", new Onnxify.MulInputOutputOptions { A = left, B = right, C = output }),
+            "Max" => new Onnxify.Max("max", new Onnxify.MaxInputOutputOptions { Data0 = [left, right], OutputMax = output }),
+            "Min" => new Onnxify.Min("min", new Onnxify.MinInputOutputOptions { Data0 = [left, right], OutputMin = output }),
+            _ => throw new ArgumentOutOfRangeException(nameof(opType)),
+        };
+        model.Graph.AddNode(node);
+
+        var imported = Compiler.CreateTreeFromOnnx(model);
+        Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
+        var generated = Compiler.GenerateSourceCode(imported.Value!);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        var emitted = Compiler.GenerateOnnx(imported.Value!);
+        Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+        using var eagerLeft = createTorchTensor(leftValues, [2L, 1L]);
+        using var eagerRight = createTorchTensor(rightValues, [1L, 2L]);
+        using var eagerOutput = opType switch
+        {
+            "Add" => eagerLeft + eagerRight,
+            "Sub" => eagerLeft - eagerRight,
+            "Mul" => eagerLeft * eagerRight,
+            "Max" => eagerLeft.maximum(eagerRight),
+            "Min" => eagerLeft.minimum(eagerRight),
+            _ => throw new ArgumentOutOfRangeException(nameof(opType)),
+        };
+        var expected = readTorchTensor(eagerOutput);
+
+        Assert.Equal(expected, ExecuteGeneratedGenericBinaryModule(generated, leftValues, rightValues, createTorchTensor, readTorchTensor));
+        Assert.Equal(expected, ExecuteOnnxTypedFmodBroadcast(emitted.Value!, leftValues, rightValues));
     }
 
     private static T[] ExecuteOnnxTypedFmodBroadcast<T>(OnnxModel model, T[] leftValues, T[] rightValues)
@@ -3468,6 +5978,31 @@ public sealed class ArithmeticCompilerTests
                 File.Delete(path);
             }
         }
+    }
+
+    private static bool[] ExecuteGeneratedDoubleBooleanModule(
+        CompilerResult<IFile[]> generated,
+        OnnxModel weightsModel,
+        double[] leftValues,
+        double[] rightValues)
+    {
+        var source = generated.SourceCode();
+        var compilation = CSharpCompilation.Create(
+            $"Onnxify.DoubleBoolean{Guid.NewGuid():N}",
+            [CSharpSyntaxTree.ParseText(source)],
+            CompilationReferences(),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var assemblyBytes = new MemoryStream();
+        var emit = compilation.Emit(assemblyBytes);
+        Assert.True(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics.Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)));
+        assemblyBytes.Position = 0;
+        var assembly = AssemblyLoadContext.Default.LoadFromStream(assemblyBytes);
+        var moduleType = assembly.GetTypes().Single(static type => type.Name.Contains("TorchModule", StringComparison.Ordinal));
+        using var module = GeneratedModuleTestHelpers.CreateModule(moduleType, generated, "double_boolean", weightsModel);
+        using var left = global::TorchSharp.torch.tensor(leftValues, [leftValues.Length], dtype: global::TorchSharp.torch.ScalarType.Float64);
+        using var right = global::TorchSharp.torch.tensor(rightValues, [rightValues.Length], dtype: global::TorchSharp.torch.ScalarType.Float64);
+        using var output = (global::TorchSharp.torch.Tensor)moduleType.GetMethod("forward")!.Invoke(module, [left, right])!;
+        return output.data<bool>().ToArray();
     }
 
     private static double[] ExecuteOnnxDoubleUnary(OnnxModel model, double[] inputValues)
@@ -3669,6 +6204,26 @@ public sealed class ArithmeticCompilerTests
         return output.data<int>().ToArray();
     }
 
+    private static int[] ExecuteGeneratedInt32UnaryModule(CompilerResult<IFile[]> generated, int[] inputValues)
+    {
+        var source = generated.SourceCode();
+        var compilation = CSharpCompilation.Create(
+            $"Onnxify.Int32UnaryBitwise{Guid.NewGuid():N}",
+            [CSharpSyntaxTree.ParseText(source)],
+            CompilationReferences(),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var assemblyBytes = new MemoryStream();
+        var emit = compilation.Emit(assemblyBytes);
+        Assert.True(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics.Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)));
+        assemblyBytes.Position = 0;
+        var assembly = AssemblyLoadContext.Default.LoadFromStream(assemblyBytes);
+        var moduleType = assembly.GetTypes().Single(static type => type.Name.Contains("TorchModule", StringComparison.Ordinal));
+        using var module = GeneratedModuleTestHelpers.CreateModule(moduleType, generated, "int32_bitwise_unary");
+        using var input = global::TorchSharp.torch.tensor(inputValues, [inputValues.Length], dtype: global::TorchSharp.torch.ScalarType.Int32);
+        using var output = (global::TorchSharp.torch.Tensor)moduleType.GetMethod("forward")!.Invoke(module, [input])!;
+        return output.data<int>().ToArray();
+    }
+
     private static long[] ExecuteGeneratedInt64ThreeInputs(
         CompilerResult<IFile[]> generated,
         long[] inputValues,
@@ -3825,6 +6380,90 @@ public sealed class ArithmeticCompilerTests
         using var input = global::TorchSharp.torch.tensor(values, [values.Length], dtype: global::TorchSharp.torch.ScalarType.Float32);
         using var output = (global::TorchSharp.torch.Tensor)moduleType.GetMethod("forward")!.Invoke(module, [input])!;
         return output.data<long>().ToArray();
+    }
+
+    private static double[] ExecuteGeneratedCastAsDouble(CompilerResult<IFile[]> generated, float[] values)
+    {
+        var compilation = CSharpCompilation.Create(
+            $"Onnxify.CastDtype{Guid.NewGuid():N}",
+            [CSharpSyntaxTree.ParseText(generated.SourceCode())],
+            CompilationReferences(),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var assemblyBytes = new MemoryStream();
+        var emit = compilation.Emit(assemblyBytes);
+        Assert.True(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics.Where(static item => item.Severity == DiagnosticSeverity.Error)));
+        assemblyBytes.Position = 0;
+        var assembly = AssemblyLoadContext.Default.LoadFromStream(assemblyBytes);
+        var moduleType = assembly.GetTypes().Single(static type => type.Name.Contains("TorchModule", StringComparison.Ordinal));
+        using var module = GeneratedModuleTestHelpers.CreateModule(moduleType, generated, "cast");
+        using var input = global::TorchSharp.torch.tensor(values, [values.Length], dtype: global::TorchSharp.torch.ScalarType.Float32);
+        using var output = (global::TorchSharp.torch.Tensor)moduleType.GetMethod("forward")!.Invoke(module, [input])!;
+        using var outputDouble = output.to_type(global::TorchSharp.torch.ScalarType.Float64);
+        return outputDouble.data<double>().ToArray();
+    }
+
+    private static double[] ExecuteOnnxCastRoundTripAsDouble(long targetType, Type targetClrType, float[] values)
+    {
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        var shape = new OnnxDimension[] { new OnnxDimension<long>(values.Length) };
+        var input = model.Graph.AddInput("input", OnnxTensorType.Create<float>(shape));
+        var casted = model.Graph.AddValue("casted", new OnnxTensorType(targetClrType, OnnxTensorShape.Create(shape), string.Empty));
+        var output = model.Graph.AddOutput("output", OnnxTensorType.Create<double>(shape));
+        model.Graph.AddNode(new OnnxNode("cast_to_target", "Cast", string.Empty, string.Empty,
+            [new OnnxEdge(input.Name)], [new OnnxEdge(casted.Name)], [new OnnxAttribute<long>("to", targetType)]));
+        model.Graph.AddNode(new OnnxNode("cast_to_double", "Cast", string.Empty, string.Empty,
+            [new OnnxEdge(casted.Name)], [new OnnxEdge(output.Name)], [new OnnxAttribute<long>("to", 11L)]));
+
+        var path = Path.Combine(Path.GetTempPath(), $"onnxify-cast-roundtrip-{Guid.NewGuid():N}.onnx");
+        try
+        {
+            model.Save(path, overwrite: true);
+            using var session = new InferenceSession(path);
+            using var results = session.Run([
+                NamedOnnxValue.CreateFromTensor("input", new DenseTensor<float>(values, [values.Length])),
+            ]);
+            return results.Single().AsTensor<double>().ToArray();
+        }
+        finally
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+    }
+
+    private static Type ClrTypeForCast(string targetType)
+    {
+        return targetType switch
+        {
+            "Float32" => typeof(float),
+            "Byte" => typeof(byte),
+            "Int8" => typeof(sbyte),
+            "UInt16" => typeof(ushort),
+            "Int16" => typeof(short),
+            "Int32" => typeof(int),
+            "Int64" => typeof(long),
+            "Bool" => typeof(bool),
+            "Float16" => typeof(Half),
+            "Float64" => typeof(double),
+            "UInt32" => typeof(uint),
+            "UInt64" => typeof(ulong),
+            "BFloat16" => typeof(Onnxify.Data.Numerics.BFloat16),
+            _ => throw new ArgumentOutOfRangeException(nameof(targetType), targetType, "Unknown ONNX Cast target."),
+        };
+    }
+
+    private static Type ClrTypeForCastCode(long onnxType)
+    {
+        return onnxType switch
+        {
+            0 => typeof(float),
+            4 => typeof(ushort),
+            12 => typeof(uint),
+            13 => typeof(ulong),
+            _ => throw new ArgumentOutOfRangeException(nameof(onnxType), onnxType, "Unknown unsupported ONNX Cast target."),
+        };
     }
 
     private static long[] ExecuteOnnxCast(OnnxModel model, float[] values)

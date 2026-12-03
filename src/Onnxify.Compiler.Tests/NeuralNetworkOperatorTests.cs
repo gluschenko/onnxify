@@ -74,7 +74,7 @@ public sealed class NeuralNetworkOperatorTests
         }
     }
 
-    private static IDisposable CompileGeneratedModule(string source)
+    private static IDisposable CompileGeneratedModule(string source, string? weightsPath = null)
     {
         var references = ((string?)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))!
             .Split(Path.PathSeparator)
@@ -90,7 +90,9 @@ public sealed class NeuralNetworkOperatorTests
         assemblyBytes.Position = 0;
         var assembly = AssemblyLoadContext.Default.LoadFromStream(assemblyBytes);
         var type = assembly.GetTypes().Single(candidate => candidate.Name == "GeneratedLstmOperator");
-        return (IDisposable)Activator.CreateInstance(type, "generated-lstm-operator")!;
+        return weightsPath is null
+            ? (IDisposable)Activator.CreateInstance(type, "generated-lstm-operator")!
+            : (IDisposable)Activator.CreateInstance(type, weightsPath, "generated-lstm-operator")!;
     }
 
     [Theory]
@@ -115,6 +117,64 @@ public sealed class NeuralNetworkOperatorTests
         using var inputTensor = global::TorchSharp.torch.tensor(values, [values.Length], dtype: global::TorchSharp.torch.ScalarType.Float32);
         using var torchOutput = inputTensor.clamp(-1f, 2f);
         Assert.Equal(torchOutput.data<float>().ToArray(), ExecuteClip(exported.Value!, values));
+    }
+
+    [Theory]
+    [InlineData("torch.nn.functional.hardtanh(input)", -1f, 1f)]
+    [InlineData("torch.nn.functional.hardtanh(input, -2f, 3f)", -2f, 3f)]
+    [InlineData("torch.nn.functional.hardtanh(input, 0f)", 0f, 1f)]
+    public void HardTanhScansAsClipWithTorchDefaultsAndRoundTrips(
+        string expression,
+        float minimum,
+        float maximum
+    )
+    {
+        // Torch converter: third_party/onnxscript/onnxscript/function_libs/torch_lib/ops/nn.py::aten_hardtanh.
+        // Runtime semantics: third_party/onnxruntime/onnxruntime/test/providers/cpu/math/clip_test.cc (Clip).
+        var source = $"public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) {{ return {expression}; }}";
+        var imported = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+
+        Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
+        var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations));
+        Assert.Equal("Clip", operation.Descriptor.Name);
+        Assert.Equal(CompilerOperationCapability.Bidirectional, operation.Descriptor.Capability);
+        Assert.IsType<Clip>(operation.Node);
+
+        var exported = Compiler.GenerateOnnx(imported.Value);
+        Assert.True(exported.IsSuccess, FormatDiagnostics(exported.Diagnostics));
+        Assert.IsType<Clip>(Assert.Single(exported.Value!.Graph.Nodes));
+
+        var onnxImported = Compiler.CreateTreeFromOnnx(exported.Value);
+        Assert.True(onnxImported.IsSuccess, FormatDiagnostics(onnxImported.Diagnostics));
+        var generated = Compiler.GenerateSourceCode(onnxImported.Value!, new CompilerCSharpGenerationOptions
+        {
+            Namespace = "Onnxify.GeneratedHardTanh",
+            ClassName = "GeneratedLstmOperator",
+            ModuleName = "generated-lstm-operator",
+        });
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        Assert.Contains(".clamp(", generated.SourceCode(), StringComparison.Ordinal);
+
+        var values = new[] { -3f, -1f, 0f, 1f, 4f };
+        using var inputTensor = global::TorchSharp.torch.tensor(values, [values.Length], dtype: global::TorchSharp.torch.ScalarType.Float32);
+        using var eager = inputTensor.clamp(minimum, maximum);
+        Assert.Equal(eager.data<float>().ToArray(), ExecuteClip(exported.Value, values));
+        var weightsPath = Path.Combine(Path.GetTempPath(), $"onnxify-hard-tanh-{Guid.NewGuid():N}.onnx");
+        try
+        {
+            exported.Value.Save(weightsPath, overwrite: true);
+            using var module = CompileGeneratedModule(generated.SourceCode(), weightsPath);
+            using var generatedOutput = (global::TorchSharp.torch.Tensor)module.GetType().GetMethod("forward")!
+                .Invoke(module, [inputTensor])!;
+            Assert.Equal(eager.data<float>().ToArray(), generatedOutput.data<float>().ToArray());
+        }
+        finally
+        {
+            if (File.Exists(weightsPath))
+            {
+                File.Delete(weightsPath);
+            }
+        }
     }
 
     [Theory]
