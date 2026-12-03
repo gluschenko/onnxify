@@ -4,7 +4,11 @@ using Onnxify.Compiler;
 namespace Onnxify.Compiler.Operators;
 
 [CompilerTorchOperator("aten::isinf")]
-internal sealed class IsInfOperator() : UnaryMethodOperator<Onnxify.IsInf>("IsInf", "isinf", CompilerElementType.Boolean)
+internal sealed class IsInfOperator() : UnaryMethodOperator<Onnxify.IsInf>(
+    "IsInf",
+    "isinf",
+    CompilerElementType.Boolean,
+    supportedInputTypes: PointwiseSupportedElementTypes.FloatClassificationCpu)
 {
     public override IReadOnlyCollection<CompilerTorchSharpForm> TorchSharpForms { get; } =
     [
@@ -76,9 +80,12 @@ internal sealed class IsInfOperator() : UnaryMethodOperator<Onnxify.IsInf>("IsIn
             return $"IsInf requires the generated node type '{nameof(Onnxify.IsInf)}'.";
         }
 
-        return isInf.DetectNegative is (null or 0 or 1) && isInf.DetectPositive is (null or 0 or 1)
-            && (isInf.DetectNegative ?? 1) + (isInf.DetectPositive ?? 1) > 0
-                ? null
-                : "ONNX IsInf detection attributes must be 0 or 1 and at least one sign must be enabled.";
+        if (isInf.DetectNegative is not (null or 0 or 1) || isInf.DetectPositive is not (null or 0 or 1)
+            || (isInf.DetectNegative ?? 1) + (isInf.DetectPositive ?? 1) == 0)
+        {
+            return "ONNX IsInf detection attributes must be 0 or 1 and at least one sign must be enabled.";
+        }
+
+        return base.ValidateOnnxNode(node, knownTypes);
     }
 }

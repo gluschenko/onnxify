@@ -11,7 +11,10 @@ internal sealed class IsFiniteOperator() : TorchSharpCompositeOperator("IsFinite
     public override string? ValidateOnnxNode(OnnxNode node, IReadOnlyDictionary<string, CompilerType> knownTypes)
     {
         return ValidateFloatingPointTensorInputs(node, knownTypes,
-            CompilerElementType.Float16, CompilerElementType.Float32, CompilerElementType.Float64);
+            CompilerElementType.Float16,
+            CompilerElementType.Float32,
+            CompilerElementType.Float64,
+            CompilerElementType.BFloat16);
     }
 
     public override bool TryScanOnnxSubgraph(

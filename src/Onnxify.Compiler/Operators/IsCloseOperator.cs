@@ -30,11 +30,11 @@ internal sealed class IsCloseOperator() : TorchSharpCompositeOperator("IsClose",
         var invocation = context.Invocation;
         if (invocation is null
             || context.Receiver is null
-            || invocation.Arguments.Count != 4
+            || invocation.Arguments.Count is < 1 or > 4
             || invocation.Arguments[0] is not CompilerReferenceExpression
-            || invocation.Arguments[1] is not CompilerLiteralExpression { Literal: CompilerFloatingPointLiteral rtol } || rtol.Value != 1e-5d
-            || invocation.Arguments[2] is not CompilerLiteralExpression { Literal: CompilerFloatingPointLiteral atol } || atol.Value != 1e-8d
-            || invocation.Arguments[3] is not CompilerLiteralExpression { Literal: CompilerBooleanLiteral { Value: false } })
+            || (invocation.Arguments.Count >= 2 && !IsDefaultFloatingPointArgument(invocation.Arguments[1], RelativeTolerance))
+            || (invocation.Arguments.Count >= 3 && !IsDefaultFloatingPointArgument(invocation.Arguments[2], AbsoluteTolerance))
+            || (invocation.Arguments.Count >= 4 && invocation.Arguments[3] is not CompilerLiteralExpression { Literal: CompilerBooleanLiteral { Value: false } }))
         {
             throw context.Unsupported(expression, "Pointwise isclose supports tensor operands with rtol=1e-5, atol=1e-8, and equal_nan=false.");
         }
@@ -44,6 +44,10 @@ internal sealed class IsCloseOperator() : TorchSharpCompositeOperator("IsClose",
         context.AddOperation(this, [left, right], span: expression.Span);
         return true;
     }
+
+    private static bool IsDefaultFloatingPointArgument(CompilerExpression expression, double expected) =>
+        expression is CompilerLiteralExpression { Literal: CompilerFloatingPointLiteral value }
+        && value.Value == expected;
 
     public override bool TryScanOnnxSubgraph(
         CompilerOnnxSubgraphScanContext context,
@@ -158,10 +162,10 @@ internal sealed class IsCloseOperator() : TorchSharpCompositeOperator("IsClose",
         var absoluteSource = graph.AddTensor(GetUniqueValueName(graph, $"{operation.Name}__atol_source"), [], [AbsoluteTolerance]);
         var relativeTolerance = new OnnxEdge(GetUniqueValueName(graph, $"{operation.Name}__rtol"));
         var absoluteTolerance = new OnnxEdge(GetUniqueValueName(graph, $"{operation.Name}__atol"));
-        graph.AddNode(new OnnxNode(GetUniqueValueName(graph, $"{operation.Name}__cast_rtol"),
-            "CastLike", string.Empty, string.Empty, [relativeSource, Input(operation)], [relativeTolerance], []));
-        graph.AddNode(new OnnxNode(GetUniqueValueName(graph, $"{operation.Name}__cast_atol"),
-            "CastLike", string.Empty, string.Empty, [absoluteSource, Input(operation)], [absoluteTolerance], []));
+        graph.AddNode(CompilerTypedNodeFactory.CreateCastLike(
+            GetUniqueValueName(graph, $"{operation.Name}__cast_rtol"), relativeSource, Input(operation), relativeTolerance));
+        graph.AddNode(CompilerTypedNodeFactory.CreateCastLike(
+            GetUniqueValueName(graph, $"{operation.Name}__cast_atol"), absoluteSource, Input(operation), absoluteTolerance));
         var difference = new OnnxEdge($"{operation.Name}__difference");
         var absoluteDifference = new OnnxEdge($"{operation.Name}__absolute_difference");
         var absoluteRight = new OnnxEdge($"{operation.Name}__absolute_right");

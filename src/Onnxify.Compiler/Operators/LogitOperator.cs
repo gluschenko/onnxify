@@ -287,14 +287,8 @@ internal sealed class LogitOperator() : TorchSharpCompositeOperator("Logit", "co
 
         var oneSource = graph.AddTensor(GetUniqueValueName(graph, $"{operation.Name}__one_source"), [], [1d]);
         var one = new OnnxEdge(GetUniqueValueName(graph, $"{operation.Name}__one"));
-        graph.AddNode(new OnnxNode(
-            GetUniqueValueName(graph, $"{operation.Name}__cast_one"),
-            "CastLike",
-            string.Empty,
-            string.Empty,
-            [oneSource, Input(operation)],
-            [one],
-            []));
+        graph.AddNode(CompilerTypedNodeFactory.CreateCastLike(
+            GetUniqueValueName(graph, $"{operation.Name}__cast_one"), oneSource, Input(operation), one));
         var denominator = new OnnxEdge($"{operation.Name}__one_minus_input");
         var ratio = new OnnxEdge($"{operation.Name}__ratio");
         graph.AddNode(new Onnxify.Sub($"{operation.Name}__sub", new Onnxify.SubInputOutputOptions
@@ -327,10 +321,10 @@ internal sealed class LogitOperator() : TorchSharpCompositeOperator("Logit", "co
         var epsilonEdge = new OnnxEdge(GetUniqueValueName(graph, $"{operation.Name}__eps"));
         var epsilonLikeNode = GetUniqueValueName(graph, $"{operation.Name}__cast_eps");
         var oneMinusEpsilonNode = GetUniqueValueName(graph, $"{operation.Name}__cast_one_minus_eps");
-        graph.AddNode(new OnnxNode(oneMinusEpsilonNode, "CastLike", string.Empty, string.Empty,
-            [oneMinusEpsilonSource, Input(operation)], [oneMinusEpsilon], []));
-        graph.AddNode(new OnnxNode(epsilonLikeNode, "CastLike", string.Empty, string.Empty,
-            [Input(operation, 1), Input(operation)], [epsilonEdge], []));
+        graph.AddNode(CompilerTypedNodeFactory.CreateCastLike(
+            oneMinusEpsilonNode, oneMinusEpsilonSource, Input(operation), oneMinusEpsilon));
+        graph.AddNode(CompilerTypedNodeFactory.CreateCastLike(
+            epsilonLikeNode, Input(operation, 1), Input(operation), epsilonEdge));
         var upperCondition = new OnnxEdge($"{operation.Name}__upper_condition");
         var upperValue = new OnnxEdge($"{operation.Name}__upper_value");
         var lowerCondition = new OnnxEdge($"{operation.Name}__lower_condition");
@@ -356,8 +350,8 @@ internal sealed class LogitOperator() : TorchSharpCompositeOperator("Logit", "co
         }));
         var oneSource = graph.AddTensor(GetUniqueValueName(graph, $"{operation.Name}__one_source"), [], [1d]);
         var one = new OnnxEdge(GetUniqueValueName(graph, $"{operation.Name}__one"));
-        graph.AddNode(new OnnxNode(GetUniqueValueName(graph, $"{operation.Name}__cast_one"),
-            "CastLike", string.Empty, string.Empty, [oneSource, Input(operation)], [one], []));
+        graph.AddNode(CompilerTypedNodeFactory.CreateCastLike(
+            GetUniqueValueName(graph, $"{operation.Name}__cast_one"), oneSource, Input(operation), one));
         graph.AddNode(new Onnxify.Sub($"{operation.Name}__sub", new Onnxify.SubInputOutputOptions
         {
             A = one, B = clamped, C = denominator,

@@ -8,6 +8,16 @@ namespace Onnxify.Compiler.Operators;
 [CompilerTorchOperator("_operator::ne")]
 internal sealed class NotEqualOperator : TorchSharpCompositeOperator
 {
+    private static readonly IReadOnlyCollection<CompilerElementType> SUPPORTED_INPUT_TYPES =
+    [
+        CompilerElementType.Float32,
+        CompilerElementType.Float64,
+        CompilerElementType.Int8,
+        CompilerElementType.Int16,
+        CompilerElementType.Int32,
+        CompilerElementType.Int64,
+    ];
+
     public NotEqualOperator()
         : base("NotEqual", "com.onnxify.compiler", "torch.ne", "Tensor.ne")
     {
@@ -18,6 +28,7 @@ internal sealed class NotEqualOperator : TorchSharpCompositeOperator
     public override int MaximumInputCount => 2;
     public override bool SupportsMultidirectionalBroadcast => true;
     public override CompilerElementType? OutputElementType => CompilerElementType.Boolean;
+    protected override IReadOnlyCollection<CompilerElementType> SupportedTensorInputTypes => SUPPORTED_INPUT_TYPES;
     public override IReadOnlyCollection<CompilerTorchSharpForm> TorchSharpForms { get; } =
     [
         CompilerTorchSharpForm.Call("torch.ne"),
