@@ -3,14 +3,13 @@ using Onnxify.Compiler.Operators.Helpers;
 
 namespace Onnxify.Compiler.Operators;
 
-internal sealed class LstmOperator : CompilerOperator
+internal sealed class LstmOperator : CompilerOperator<Onnxify.LSTM>
 {
     private static readonly string[] _attributes =
     ["activation_alpha", "activation_beta", "activations", "clip", "direction", "hidden_size", "input_forget", "layout"];
 
     public LstmOperator() : base(CompilerOperatorIdentity.Onnx("LSTM")) { }
 
-    public override Type NodeType => typeof(OnnxNode);
     // This is the compiler's canonical functional form. It deliberately describes ONNX LSTM
     // tensors directly, rather than routing the operator through Deep Export's module exporter.
     public override IReadOnlyCollection<CompilerTorchSharpForm> TorchSharpForms { get; } =
@@ -96,32 +95,8 @@ internal sealed class LstmOperator : CompilerOperator
         throw context.Unsupported(expression, "LSTM hidden_size must be supplied explicitly when it cannot be inferred from recurrent weight metadata.");
     }
 
-    public override CompilerOnnxStep CreateNode(
-        string name,
-        IEnumerable<CompilerValueReference> inputs,
-        IEnumerable<CompilerValueReference> outputs,
-        IEnumerable<CompilerAttribute>? attributes = null,
-        CompilerSourceSpan? span = null)
+    protected override string PrintTorchSharp(Onnxify.LSTM node, CompilerSourceSpan? span)
     {
-        var node = new OnnxNode(
-            name,
-            OnnxName,
-            OnnxDomain,
-            string.Empty,
-            inputs.Select(static value => (IOnnxGraphEdge)new OnnxEdge(value.IsEmptyOptional ? string.Empty : value.Name)),
-            outputs.Select(static value => (IOnnxGraphEdge)new OnnxEdge(value.IsEmptyOptional ? string.Empty : value.Name)),
-            (attributes ?? []).Select(attribute => OnnxCompilerBackend.CreateOnnxAttribute(attribute, [], null)));
-        return new CompilerOnnxStep(node, Descriptor, span, name);
-    }
-
-    public override CompilerOnnxStep ScanOnnx(OnnxNode node, string name, CompilerSourceSpan? span)
-    {
-        return new CompilerOnnxStep(node, Descriptor, span, name);
-    }
-
-    public override string PrintTorchSharp(CompilerOnnxStep operation)
-    {
-        var node = operation.Node;
         var inputs = node.Inputs.Select(static edge => string.IsNullOrEmpty(edge.Name)
             ? "null"
             : CompilerCSharpNaming.Identifier(edge.Name)).ToArray();
@@ -137,12 +112,12 @@ internal sealed class LstmOperator : CompilerOperator
             || AttributeValue<float[]>(node, "activation_beta", []).Length != 0
             || inputs.Length > 4 && inputs.Skip(4).Any(static input => input != "null"))
         {
-            throw Unsupported(operation.Span, "TorchSharp LSTM lowering currently supports layout=0, default activations, no clipping, and omitted sequence/state/peephole inputs.");
+            throw Unsupported(span, "TorchSharp LSTM lowering currently supports layout=0, default activations, no clipping, and omitted sequence/state/peephole inputs.");
         }
 
         var bias = inputs.Length > 3 ? inputs[3] : "null";
         var expression = $"RunOnnxLstm({inputs[0]}, {inputs[1]}, {inputs[2]}, {bias}, {hiddenSize}L, \"{direction}\", {inputForget}L)";
-        return operation.Outputs.Count == 1 ? expression + "[0]" : expression;
+        return node.Outputs.Count == 1 ? expression + "[0]" : expression;
     }
 
     public override string PrintTorchSharp(

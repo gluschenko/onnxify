@@ -5,10 +5,24 @@ namespace Onnxify.Compiler.Operators;
 [CompilerTorchOperator("aten::fmod")]
 internal sealed class FmodOperator() : TorchSharpCompositeOperator("Fmod", "com.onnxify.compiler", "torch.fmod", "Tensor.fmod")
 {
+    private static readonly IReadOnlyCollection<CompilerElementType> SUPPORTED_FMOD_TYPES =
+    [
+        CompilerElementType.Float16,
+        CompilerElementType.Float32,
+        CompilerElementType.Float64,
+        CompilerElementType.Int8,
+        CompilerElementType.Int16,
+        CompilerElementType.Int32,
+        CompilerElementType.Int64,
+        CompilerElementType.UInt8,
+    ];
+
     public override CompilerOperationCapability Capability => CompilerOperationCapability.Bidirectional;
     public override int MinimumInputCount => 2;
     public override int MaximumInputCount => 2;
     public override bool SupportsMultidirectionalBroadcast => true;
+    protected override IReadOnlyCollection<CompilerElementType> SupportedTensorInputTypes => SUPPORTED_FMOD_TYPES;
+    protected override bool AllowsScalarOperand(int index) => index is 0 or 1;
 
     public override string PrintTorchSharp(CompilerOnnxStep operation)
     {
@@ -55,7 +69,7 @@ internal sealed class FmodOperator() : TorchSharpCompositeOperator("Fmod", "com.
             return "Fmod requires exactly two inputs and one output.";
         }
 
-        return ValidateBroadcast(node, knownTypes);
+        return base.ValidateOnnxNode(node, knownTypes) ?? ValidateBroadcast(node, knownTypes);
     }
 
     public override void PrintOnnx(OnnxGraph graph, CompilerOnnxStep operation)

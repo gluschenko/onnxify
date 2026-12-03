@@ -32,7 +32,28 @@ internal abstract class GenericOnnxOperator(string name) : CompilerOperator(Comp
         throw Unsupported(operation.Span, $"TorchSharp emission for ONNX '{OnnxName}' is not implemented.");
 }
 
-internal sealed class QuantizeLinearOperator() : GenericOnnxOperator("QuantizeLinear")
+internal sealed class QuantizeLinearOperator() : CompilerOperator<Onnxify.QuantizeLinear>(CompilerOperatorIdentity.Onnx("QuantizeLinear"))
+{
+    public override CompilerOperationCapability Capability => CompilerOperationCapability.ImportOnly;
+    public override int MinimumInputCount => 2;
+    public override int MaximumInputCount => 3;
+    protected override bool AllowsEmptyOptionalInputs => true;
+    public override IReadOnlyCollection<CompilerTorchSharpForm> TorchSharpForms { get; } = [];
+    public override IReadOnlyList<string> AttributeNames { get; } = ["axis", "block_size", "output_dtype", "precision", "saturate"];
+
+    protected override string PrintTorchSharp(Onnxify.QuantizeLinear node, CompilerSourceSpan? span)
+    {
+        var input = QuantizationCompilerHelpers.Name(node, 0);
+        var scale = QuantizationCompilerHelpers.Name(node, 1);
+        var zeroPoint = node.Inputs.Count > 2 ? QuantizationCompilerHelpers.Name(node, 2) : "null";
+        var zp = zeroPoint == "null" ? "0f" : $"{zeroPoint}.to(global::TorchSharp.torch.ScalarType.Float32)";
+        // The fixture uses uint8 affine quantization. Keep the rounded code values as float
+        // tensors because the following DequantizeLinear consumes them immediately.
+        return $"torch.clamp(torch.round(torch.div({input}, {scale})) + {zp}, min: 0, max: 255)";
+    }
+}
+
+internal sealed class DequantizeLinearOperator() : CompilerOperator<Onnxify.DequantizeLinear>(CompilerOperatorIdentity.Onnx("DequantizeLinear"))
 {
     public override CompilerOperationCapability Capability => CompilerOperationCapability.ImportOnly;
     public override int MinimumInputCount => 2;
@@ -41,32 +62,11 @@ internal sealed class QuantizeLinearOperator() : GenericOnnxOperator("QuantizeLi
     public override IReadOnlyCollection<CompilerTorchSharpForm> TorchSharpForms { get; } = [];
     public override IReadOnlyList<string> AttributeNames { get; } = ["axis", "block_size", "output_dtype"];
 
-    public override string PrintTorchSharp(CompilerOnnxStep operation)
+    protected override string PrintTorchSharp(Onnxify.DequantizeLinear node, CompilerSourceSpan? span)
     {
-        var input = QuantizationCompilerHelpers.Name(operation, 0);
-        var scale = QuantizationCompilerHelpers.Name(operation, 1);
-        var zeroPoint = operation.Inputs.Count > 2 ? QuantizationCompilerHelpers.Name(operation, 2) : "null";
-        var zp = zeroPoint == "null" ? "0f" : $"{zeroPoint}.to(global::TorchSharp.torch.ScalarType.Float32)";
-        // The fixture uses uint8 affine quantization. Keep the rounded code values as float
-        // tensors because the following DequantizeLinear consumes them immediately.
-        return $"torch.clamp(torch.round(torch.div({input}, {scale})) + {zp}, min: 0, max: 255)";
-    }
-}
-
-internal sealed class DequantizeLinearOperator() : GenericOnnxOperator("DequantizeLinear")
-{
-    public override CompilerOperationCapability Capability => CompilerOperationCapability.ImportOnly;
-    public override int MinimumInputCount => 2;
-    public override int MaximumInputCount => 3;
-    protected override bool AllowsEmptyOptionalInputs => true;
-    public override IReadOnlyCollection<CompilerTorchSharpForm> TorchSharpForms { get; } = [];
-    public override IReadOnlyList<string> AttributeNames { get; } = ["axis", "block_size"];
-
-    public override string PrintTorchSharp(CompilerOnnxStep operation)
-    {
-        var input = QuantizationCompilerHelpers.Name(operation, 0);
-        var scale = QuantizationCompilerHelpers.Name(operation, 1);
-        var zeroPoint = operation.Inputs.Count > 2 ? QuantizationCompilerHelpers.Name(operation, 2) : "null";
+        var input = QuantizationCompilerHelpers.Name(node, 0);
+        var scale = QuantizationCompilerHelpers.Name(node, 1);
+        var zeroPoint = node.Inputs.Count > 2 ? QuantizationCompilerHelpers.Name(node, 2) : "null";
         var zp = zeroPoint == "null" ? "0f" : $"{zeroPoint}.to(global::TorchSharp.torch.ScalarType.Float32)";
         return $"torch.mul(torch.sub({input}.to(global::TorchSharp.torch.ScalarType.Float32), {zp}), {scale})";
     }
@@ -159,7 +159,11 @@ internal sealed class ConstantOperator() : GenericOnnxOperator("Constant")
 
 internal static class QuantizationCompilerHelpers
 {
-    public static string Name(CompilerOnnxStep operation, int index) => CompilerCSharpNaming.Identifier(operation.Inputs[index].Name);
+    public static string Name(CompilerOnnxStep operation, int index) => Name(operation.Node, index);
+
+    public static string Name(OnnxNode node, int index) => string.IsNullOrEmpty(node.Inputs[index].Name)
+        ? "null"
+        : CompilerCSharpNaming.Identifier(node.Inputs[index].Name);
     public static object Attribute(OnnxNode node, string name, object fallback) =>
         node.Attributes.FirstOrDefault(attribute => attribute.Name == name)?.GetValue() ?? fallback;
     public static long[] Vector(OnnxNode node, string name, long[] fallback) =>

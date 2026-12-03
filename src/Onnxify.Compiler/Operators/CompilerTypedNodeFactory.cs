@@ -2,6 +2,18 @@
 {
     internal static class CompilerTypedNodeFactory
     {
+        public static Onnxify.CastLike CreateCastLike(
+            string name,
+            IOnnxGraphEdge input,
+            IOnnxGraphEdge targetType,
+            IOnnxGraphEdge output) =>
+            new(name, new Onnxify.CastLikeInputOutputOptions
+            {
+                Input = input,
+                TargetType = targetType,
+                Output = output,
+            });
+
         private delegate OnnxNode CompilerNodeFactory(
             string name,
             IReadOnlyList<IOnnxGraphEdge?> inputs,
@@ -1026,6 +1038,104 @@
                         Mask = outputs.Count > 1 ? outputs[1] : null,
                     });
                 },
+                [typeof(Onnxify.BitwiseAnd)] = static (name, inputs, outputs, _) => new Onnxify.BitwiseAnd(name, new Onnxify.BitwiseAndInputOutputOptions
+                {
+                    A = inputs[0] ?? throw new InvalidOperationException("Missing A"),
+                    B = inputs[1] ?? throw new InvalidOperationException("Missing B"),
+                    C = outputs[0] ?? throw new InvalidOperationException("Missing C"),
+                }),
+                [typeof(Onnxify.BitwiseOr)] = static (name, inputs, outputs, _) => new Onnxify.BitwiseOr(name, new Onnxify.BitwiseOrInputOutputOptions
+                {
+                    A = inputs[0] ?? throw new InvalidOperationException("Missing A"),
+                    B = inputs[1] ?? throw new InvalidOperationException("Missing B"),
+                    C = outputs[0] ?? throw new InvalidOperationException("Missing C"),
+                }),
+                [typeof(Onnxify.BitwiseXor)] = static (name, inputs, outputs, _) => new Onnxify.BitwiseXor(name, new Onnxify.BitwiseXorInputOutputOptions
+                {
+                    A = inputs[0] ?? throw new InvalidOperationException("Missing A"),
+                    B = inputs[1] ?? throw new InvalidOperationException("Missing B"),
+                    C = outputs[0] ?? throw new InvalidOperationException("Missing C"),
+                }),
+                [typeof(Onnxify.BitwiseNot)] = static (name, inputs, outputs, _) => new Onnxify.BitwiseNot(name, new Onnxify.BitwiseNotInputOutputOptions
+                {
+                    X = inputs[0] ?? throw new InvalidOperationException("Missing X"),
+                    Y = outputs[0] ?? throw new InvalidOperationException("Missing Y"),
+                }),
+                [typeof(Onnxify.BitShift)] = static (name, inputs, outputs, attributes) => new Onnxify.BitShift(name, new Onnxify.BitShiftInputOutputOptions
+                {
+                    X = inputs[0] ?? throw new InvalidOperationException("Missing X"),
+                    Y = inputs[1] ?? throw new InvalidOperationException("Missing Y"),
+                    Z = outputs[0] ?? throw new InvalidOperationException("Missing Z"),
+                    Direction = attributes.Single(static attribute => string.Equals(attribute.Name, "direction", StringComparison.Ordinal)).GetValue() as string
+                        ?? throw new InvalidOperationException("Missing direction"),
+                }),
+                [typeof(Onnxify.If)] = static (name, inputs, outputs, attributes) => new Onnxify.If(name, new Onnxify.IfInputOutputOptions
+                {
+                    Cond = inputs[0] ?? throw new InvalidOperationException("Missing Cond"),
+                    ElseBranch = attributes.Single(static attribute => string.Equals(attribute.Name, "else_branch", StringComparison.Ordinal)).GetValue() as OnnxGraph
+                        ?? throw new InvalidOperationException("Missing else_branch"),
+                    ThenBranch = attributes.Single(static attribute => string.Equals(attribute.Name, "then_branch", StringComparison.Ordinal)).GetValue() as OnnxGraph
+                        ?? throw new InvalidOperationException("Missing then_branch"),
+                    Out = outputs.Select(static output => output ?? throw new InvalidOperationException("Missing If output")).ToArray(),
+                }),
+                [typeof(Onnxify.Loop)] = static (name, inputs, outputs, attributes) => new Onnxify.Loop(name, new Onnxify.LoopInputOutputOptions
+                {
+                    M = inputs[0],
+                    Cond = inputs[1],
+                    VInitial = inputs.Skip(2).Select(static input => input ?? throw new InvalidOperationException("Missing loop-carried input")).ToArray(),
+                    Body = attributes.Single(static attribute => string.Equals(attribute.Name, "body", StringComparison.Ordinal)).GetValue() as OnnxGraph
+                        ?? throw new InvalidOperationException("Missing body"),
+                    VFinalAndScanOutputs = outputs.Select(static output => output ?? throw new InvalidOperationException("Missing Loop output")).ToArray(),
+                }),
+                [typeof(Onnxify.LSTM)] = static (name, inputs, outputs, attributes) =>
+                {
+                    IOnnxGraphEdge? GetInput(int index) => inputs.Count > index ? inputs[index] : null;
+                    IOnnxGraphEdge? GetOutput(int index) => outputs.Count > index ? outputs[index] : null;
+                    return new Onnxify.LSTM(name, new Onnxify.LSTMInputOutputOptions
+                    {
+                        X = inputs[0] ?? throw new InvalidOperationException("Missing X"),
+                        W = inputs[1] ?? throw new InvalidOperationException("Missing W"),
+                        R = inputs[2] ?? throw new InvalidOperationException("Missing R"),
+                        B = GetInput(3),
+                        SequenceLens = GetInput(4),
+                        InitialH = GetInput(5),
+                        InitialC = GetInput(6),
+                        P = GetInput(7),
+                        Y = GetOutput(0),
+                        YH = GetOutput(1),
+                        YC = GetOutput(2),
+                        ActivationAlpha = GetAttribute<float[]>(attributes, "activation_alpha"),
+                        ActivationBeta = GetAttribute<float[]>(attributes, "activation_beta"),
+                        Activations = GetAttribute<string[]>(attributes, "activations"),
+                        Clip = GetAttribute<float>(attributes, "clip"),
+                        Direction = GetAttribute<string>(attributes, "direction"),
+                        HiddenSize = GetAttribute<long>(attributes, "hidden_size"),
+                        InputForget = GetAttribute<long>(attributes, "input_forget"),
+                        Layout = GetAttribute<long>(attributes, "layout"),
+                    });
+                },
+                [typeof(Onnxify.QuantizeLinear)] = static (name, inputs, outputs, attributes) => new Onnxify.QuantizeLinear(name, new Onnxify.QuantizeLinearInputOutputOptions
+                {
+                    X = inputs[0] ?? throw new InvalidOperationException("Missing X"),
+                    YScale = inputs[1] ?? throw new InvalidOperationException("Missing YScale"),
+                    YZeroPoint = inputs.Count > 2 ? inputs[2] : null,
+                    Y = outputs[0] ?? throw new InvalidOperationException("Missing Y"),
+                    Axis = GetAttribute<long>(attributes, "axis"),
+                    BlockSize = GetAttribute<long>(attributes, "block_size"),
+                    OutputDtype = GetAttribute<long>(attributes, "output_dtype"),
+                    Precision = GetAttribute<long>(attributes, "precision"),
+                    Saturate = GetAttribute<long>(attributes, "saturate"),
+                }),
+                [typeof(Onnxify.DequantizeLinear)] = static (name, inputs, outputs, attributes) => new Onnxify.DequantizeLinear(name, new Onnxify.DequantizeLinearInputOutputOptions
+                {
+                    X = inputs[0] ?? throw new InvalidOperationException("Missing X"),
+                    XScale = inputs[1] ?? throw new InvalidOperationException("Missing XScale"),
+                    XZeroPoint = inputs.Count > 2 ? inputs[2] : null,
+                    Y = outputs[0] ?? throw new InvalidOperationException("Missing Y"),
+                    Axis = GetAttribute<long>(attributes, "axis"),
+                    BlockSize = GetAttribute<long>(attributes, "block_size"),
+                    OutputDtype = GetAttribute<long>(attributes, "output_dtype"),
+                }),
             };
 
         public static TNode Create<TNode>(
@@ -1043,6 +1153,12 @@
             return factory(name, inputs, outputs, onnxAttributes) is TNode node
                 ? node
                 : throw new InvalidOperationException($"Generated factory returned an unexpected node type for '{typeof(TNode).FullName}'.");
+        }
+
+        private static T? GetAttribute<T>(IReadOnlyList<OnnxAttribute> attributes, string name)
+        {
+            var attribute = attributes.SingleOrDefault(attribute => string.Equals(attribute.Name, name, StringComparison.Ordinal));
+            return attribute?.GetValue() is T value ? value : default;
         }
     }
 }

@@ -8,7 +8,7 @@ internal sealed class ErfcOperator() : TorchSharpCompositeOperator("Erfc", "com.
 {
     public override CompilerOperationCapability Capability => CompilerOperationCapability.Bidirectional;
     protected override IReadOnlyCollection<CompilerElementType> SupportedTensorInputTypes =>
-    [CompilerElementType.Float16, CompilerElementType.Float32, CompilerElementType.Float64];
+    [CompilerElementType.Float16, CompilerElementType.Float32];
 
     public override bool TryScanOnnxSubgraph(
         CompilerOnnxSubgraphScanContext context,

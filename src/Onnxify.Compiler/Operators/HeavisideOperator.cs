@@ -114,22 +114,14 @@ internal sealed class HeavisideOperator() : TorchSharpCompositeOperator("Heavisi
         var oneSource = graph.AddTensor(Name("one_source"), [], [1d]);
         var zero = new OnnxEdge(Name("zero"));
         var one = new OnnxEdge(Name("one"));
-        graph.AddNode(new OnnxNode(
-            $"{operation.Name}__cast_zero",
-            "CastLike",
-            string.Empty,
-            string.Empty,
-            [zeroSource, Input(operation)],
-            [zero],
-            []));
-        graph.AddNode(new OnnxNode(
-            $"{operation.Name}__cast_one",
-            "CastLike",
-            string.Empty,
-            string.Empty,
-            [oneSource, Input(operation)],
-            [one],
-            []));
+        graph.AddNode(new Onnxify.CastLike($"{operation.Name}__cast_zero", new Onnxify.CastLikeInputOutputOptions
+        {
+            Input = zeroSource, TargetType = Input(operation), Output = zero,
+        }));
+        graph.AddNode(new Onnxify.CastLike($"{operation.Name}__cast_one", new Onnxify.CastLikeInputOutputOptions
+        {
+            Input = oneSource, TargetType = Input(operation), Output = one,
+        }));
         var lessResult = new OnnxEdge(Name("less_result"));
         var negativeOrPositive = new OnnxEdge(Name("negative_or_positive"));
         var equalResult = new OnnxEdge(Name("equal_result"));

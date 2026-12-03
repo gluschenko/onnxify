@@ -3,9 +3,8 @@ using Onnxify;
 namespace Onnxify.Compiler.Operators;
 
 /// <summary>Imports ONNX If subgraphs as lazy C# TorchSharp branches.</summary>
-internal sealed class IfOperator() : CompilerOperator(CompilerOperatorIdentity.Onnx("If"))
+internal sealed class IfOperator() : CompilerOperator<Onnxify.If>(CompilerOperatorIdentity.Onnx("If"))
 {
-    public override Type NodeType => typeof(OnnxNode);
     public override IReadOnlyCollection<CompilerTorchSharpForm> TorchSharpForms { get; } = [];
     public override CompilerOperationCapability Capability => CompilerOperationCapability.ImportOnly;
     public override int MinimumInputCount => 1;
@@ -14,28 +13,8 @@ internal sealed class IfOperator() : CompilerOperator(CompilerOperatorIdentity.O
     public override int MaximumOutputCount => int.MaxValue;
     public override IReadOnlyList<string> AttributeNames { get; } = ["then_branch", "else_branch"];
 
-    public override CompilerOnnxStep CreateNode(
-        string name,
-        IEnumerable<CompilerValueReference> inputs,
-        IEnumerable<CompilerValueReference> outputs,
-        IEnumerable<CompilerAttribute>? attributes = null,
-        CompilerSourceSpan? span = null)
+    protected override string PrintTorchSharp(Onnxify.If node, CompilerSourceSpan? span)
     {
-        var node = new OnnxNode(
-            name,
-            OnnxName,
-            OnnxDomain,
-            string.Empty,
-            inputs.Select(input => (IOnnxGraphEdge)new OnnxEdge(input.IsEmptyOptional ? string.Empty : input.Name)),
-            outputs.Select(output => (IOnnxGraphEdge)new OnnxEdge(output.IsEmptyOptional ? string.Empty : output.Name)),
-            (attributes ?? []).Select(attribute => OnnxCompilerBackend.CreateOnnxAttribute(attribute, [], null)));
-        return new CompilerOnnxStep(node, Descriptor, span, name);
-    }
-
-    public override string PrintTorchSharp(CompilerOnnxStep operation)
-    {
-        var node = operation.Node;
-        var span = operation.Span;
         var condition = CompilerCSharpNaming.Identifier(node.Inputs[0].Name);
         var thenGraph = GetBranch(node, "then_branch", span);
         var elseGraph = GetBranch(node, "else_branch", span);
