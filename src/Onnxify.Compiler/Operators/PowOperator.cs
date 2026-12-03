@@ -56,4 +56,23 @@ internal sealed class PowOperator() : BinaryOperator<Onnxify.Pow>("Pow", "pow", 
     {
         return $"{node.Inputs[0].Name}.pow({node.Inputs[1].Name})";
     }
+
+    public override string PrintTorchSharp(CompilerOnnxStep operation, CompilerTorchSharpPrintContext context)
+    {
+        var expression = PrintTorchSharp(operation);
+        if (operation.Node is not Onnxify.Pow pow
+            || !context.TryGetValueType(pow.X.Name, out var baseValueType)
+            || baseValueType is not CompilerTensorType baseTensorType
+            || !context.TryGetValueType(pow.Y.Name, out var exponentValueType)
+            || exponentValueType is not CompilerTensorType exponentTensorType
+            || baseTensorType.ElementType == exponentTensorType.ElementType
+            || !context.TryGetValueType(pow.Z.Name, out var outputValueType)
+            || outputValueType is not CompilerTensorType outputTensorType)
+        {
+            return expression;
+        }
+
+        var scalarType = CompilerElementTypeMap.ToTorchSharpScalarTypeName(outputTensorType.ElementType);
+        return $"({expression}).to_type(torch.ScalarType.{scalarType})";
+    }
 }

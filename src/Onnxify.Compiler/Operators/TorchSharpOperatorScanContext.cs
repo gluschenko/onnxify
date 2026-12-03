@@ -52,11 +52,12 @@ internal sealed class TorchSharpOperatorScanContext
         CompilerOperator compilerOperator,
         int index,
         CompilerExpression expression,
-        out CompilerValueReference reference)
+        out CompilerValueReference reference,
+        CompilerElementType? elementTypeOverride = null)
     {
         if (expression is CompilerLiteralExpression { Literal: CompilerScalarLiteral scalarLiteral })
         {
-            var elementType = Inputs
+            var elementType = elementTypeOverride ?? Inputs
                 .Select(static input => input.Type)
                 .OfType<CompilerTensorType>()
                 .Select(static tensorType => (CompilerElementType?)tensorType.ElementType)

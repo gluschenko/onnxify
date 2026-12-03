@@ -6,12 +6,17 @@ namespace Onnxify.Compiler.Operators;
 [CompilerTorchOperator("aten::where.Scalar")]
 [CompilerTorchOperator("aten::where.ScalarSelf")]
 [CompilerTorchOperator("aten::where.ScalarOther")]
+[CompilerTorchOperator("aten::masked_fill.Scalar")]
 internal sealed class WhereOperator() : BroadcastOperator<Onnxify.Where>(CompilerOperatorIdentity.Onnx("Where"))
 {
     private static readonly IReadOnlyCollection<CompilerElementType> SUPPORTED_VALUE_TYPES =
     [CompilerElementType.UInt8, CompilerElementType.Int32, CompilerElementType.Int64, CompilerElementType.Float32, CompilerElementType.Float64];
 
-    public override IReadOnlyCollection<CompilerTorchSharpForm> TorchSharpForms { get; } = [CompilerTorchSharpForm.Call("torch.where")];
+    public override IReadOnlyCollection<CompilerTorchSharpForm> TorchSharpForms { get; } =
+    [
+        CompilerTorchSharpForm.Call("torch.where"),
+        CompilerTorchSharpForm.Call("Tensor.masked_fill"),
+    ];
     public override int MinimumInputCount => 3;
     public override int MaximumInputCount => 3;
     public override bool SupportsMultidirectionalBroadcast => true;
@@ -75,22 +80,85 @@ internal sealed class WhereOperator() : BroadcastOperator<Onnxify.Where>(Compile
 
     public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
     {
-        if (expression is not CompilerInvocationExpression invocation || invocation.Arguments.Count != 3)
+        if (expression is not CompilerInvocationExpression invocation)
         {
-            throw context.Unsupported(expression, "torch.where requires condition, true-value, and false-value tensors.");
+            return false;
         }
 
-        var node = new Onnxify.Where(
-            name: OnnxName.ToLowerInvariant(),
-            options: new WhereInputOutputOptions
+        if (context.CallName == "Tensor.masked_fill")
+        {
+            if (context.Receiver is null || invocation.Arguments.Count != 2)
             {
-                Condition = new OnnxEdge(context.RequireTensorReference(invocation.Arguments[0], "torch.where").Name),
-                X = new OnnxEdge(context.RequireTensorReference(invocation.Arguments[1], "torch.where").Name),
-                Y = new OnnxEdge(context.RequireTensorReference(invocation.Arguments[2], "torch.where").Name),
-                Output = context.RequireSingleOutputEdge(this),
-            });
-        context.AddOperation(this, node, expression.Span);
+                throw context.Unsupported(expression, "Tensor.masked_fill requires a tensor receiver, a Boolean mask, and a tensor or compile-time scalar value.");
+            }
+
+            var mask = context.RequireTensorReference(invocation.Arguments[0], "Tensor.masked_fill");
+            var self = context.RequireTensorReference(context.Receiver, "Tensor.masked_fill");
+            CompilerValueReference value;
+            var valueExpression = invocation.Arguments[1];
+            if (valueExpression is CompilerReferenceExpression valueReference
+                && context.Inputs.Any(input => string.Equals(input.Name, valueReference.Name, StringComparison.Ordinal)
+                    && input.Type is CompilerTensorType))
+            {
+                value = new CompilerValueReference(valueReference.Name);
+            }
+            else if (context.Inputs.FirstOrDefault(input => !string.Equals(input.Name, mask.Name, StringComparison.Ordinal)
+                         && input.Type is CompilerTensorType)?.Type is CompilerTensorType selfType
+                     && context.TryAddScalarInitializer(this, 1, valueExpression, out var scalarValue, selfType.ElementType))
+            {
+                value = scalarValue;
+            }
+            else
+            {
+                throw context.Unsupported(valueExpression, "Tensor.masked_fill value must be a tensor input or a compile-time scalar literal.");
+            }
+
+            context.AddOperation(this, [mask, value, self], span: expression.Span);
+            return true;
+        }
+
+        if (context.CallName != "torch.where" || invocation.Arguments.Count != 3)
+        {
+            throw context.Unsupported(expression, "torch.where requires a condition and two tensor or compile-time scalar values.");
+        }
+
+        var condition = context.RequireTensorReference(invocation.Arguments[0], "torch.where");
+        var x = ResolveValue(invocation.Arguments[1], 1, invocation.Arguments[2]);
+        var y = ResolveValue(invocation.Arguments[2], 2, invocation.Arguments[1]);
+        context.AddOperation(this, [condition, x, y], span: expression.Span);
         return true;
+
+        CompilerValueReference ResolveValue(CompilerExpression value, int index, CompilerExpression otherValue)
+        {
+            if (value is CompilerReferenceExpression reference
+                && context.Inputs.Any(input => string.Equals(input.Name, reference.Name, StringComparison.Ordinal)
+                    && input.Type is CompilerTensorType))
+            {
+                return new CompilerValueReference(reference.Name);
+            }
+
+            if (TryGetTensorElementType(otherValue, out var elementType)
+                && context.TryAddScalarInitializer(this, index, value, out var scalar, elementType))
+            {
+                return scalar;
+            }
+
+            throw context.Unsupported(value, "torch.where value operands must be tensor inputs or compile-time scalar literals paired with a tensor value.");
+        }
+
+        bool TryGetTensorElementType(CompilerExpression value, out CompilerElementType elementType)
+        {
+            if (value is CompilerReferenceExpression reference
+                && context.Inputs.FirstOrDefault(input => string.Equals(input.Name, reference.Name, StringComparison.Ordinal))?.Type
+                    is CompilerTensorType tensorType)
+            {
+                elementType = tensorType.ElementType;
+                return true;
+            }
+
+            elementType = default;
+            return false;
+        }
     }
 }
 

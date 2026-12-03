@@ -9,6 +9,9 @@ internal static class PointwiseSupportedElementTypes
     public static IReadOnlyCollection<CompilerElementType> FloatUnaryCpu { get; } =
     [CompilerElementType.Float32, CompilerElementType.Float64];
 
+    public static IReadOnlyCollection<CompilerElementType> Float32UnaryCpu { get; } =
+    [CompilerElementType.Float32];
+
     public static IReadOnlyCollection<CompilerElementType> Abs { get; } =
     [CompilerElementType.Float32, CompilerElementType.Float64, CompilerElementType.Int8,
         CompilerElementType.Int16, CompilerElementType.Int32, CompilerElementType.Int64, CompilerElementType.UInt8];
@@ -25,6 +28,12 @@ internal static class PointwiseSupportedElementTypes
 
     public static IReadOnlyCollection<CompilerElementType> Float16AndFloatCpu { get; } =
     [CompilerElementType.Float16, CompilerElementType.Float32, CompilerElementType.Float64];
+
+    public static IReadOnlyCollection<CompilerElementType> Float16AndFloat32Cpu { get; } =
+    [CompilerElementType.Float16, CompilerElementType.Float32];
+
+    public static IReadOnlyCollection<CompilerElementType> FloatClassificationCpu { get; } =
+    [CompilerElementType.Float16, CompilerElementType.Float32, CompilerElementType.Float64, CompilerElementType.BFloat16];
 
     public static IReadOnlyCollection<CompilerElementType> Relu { get; } =
     [CompilerElementType.Float16, CompilerElementType.Float32, CompilerElementType.Float64,
@@ -44,9 +53,6 @@ internal static class PointwiseSupportedElementTypes
         CompilerElementType.Int32,
         CompilerElementType.Int64,
         CompilerElementType.UInt8,
-        CompilerElementType.UInt16,
-        CompilerElementType.UInt32,
-        CompilerElementType.UInt64,
     };
 
     public static IReadOnlyCollection<CompilerElementType> Equality { get; } = new HashSet<CompilerElementType>(Comparisons)
@@ -81,15 +87,17 @@ internal static class PointwiseSupportedElementTypes
 internal sealed class AbsOperator() : UnaryMethodOperator<Onnxify.Abs>("Abs", "abs", supportedInputTypes: PointwiseSupportedElementTypes.Abs);
 
 [CompilerTorchOperator("aten::acosh")]
-internal sealed class AcoshOperator() : UnaryMethodOperator<Onnxify.Acosh>("Acosh", "acosh", supportedInputTypes: PointwiseSupportedElementTypes.FloatUnaryCpu);
+internal sealed class AcoshOperator() : UnaryMethodOperator<Onnxify.Acosh>("Acosh", "acosh", supportedInputTypes: PointwiseSupportedElementTypes.Float32UnaryCpu);
 
 [CompilerTorchOperator("aten::acos")]
-internal sealed class AcosOperator() : UnaryMethodOperator<Onnxify.Acos>("Acos", "acos", supportedInputTypes: PointwiseSupportedElementTypes.FloatUnaryCpu);
+internal sealed class AcosOperator() : UnaryMethodOperator<Onnxify.Acos>("Acos", "acos", supportedInputTypes: PointwiseSupportedElementTypes.Float32UnaryCpu);
 
 [CompilerTorchOperator("aten::add.Tensor")]
 [CompilerTorchOperator("aten::add.Scalar")]
 internal sealed class AddOperator() : BinaryArithmeticOperator<Onnxify.Add>("Add", "add", "+")
 {
+    protected override bool AllowsExplicitDefaultAlpha => true;
+
     public override string? ValidateOnnxNode(
         OnnxNode node,
         IReadOnlyDictionary<string, CompilerType> knownTypes)
@@ -109,16 +117,16 @@ internal sealed class AddOperator() : BinaryArithmeticOperator<Onnxify.Add>("Add
 }
 
 [CompilerTorchOperator("aten::asinh")]
-internal sealed class AsinhOperator() : UnaryMethodOperator<Onnxify.Asinh>("Asinh", "asinh", supportedInputTypes: PointwiseSupportedElementTypes.FloatUnaryCpu);
+internal sealed class AsinhOperator() : UnaryMethodOperator<Onnxify.Asinh>("Asinh", "asinh", supportedInputTypes: PointwiseSupportedElementTypes.Float32UnaryCpu);
 
 [CompilerTorchOperator("aten::asin")]
-internal sealed class AsinOperator() : UnaryMethodOperator<Onnxify.Asin>("Asin", "asin", supportedInputTypes: PointwiseSupportedElementTypes.FloatUnaryCpu);
+internal sealed class AsinOperator() : UnaryMethodOperator<Onnxify.Asin>("Asin", "asin", supportedInputTypes: PointwiseSupportedElementTypes.Float32UnaryCpu);
 
 [CompilerTorchOperator("aten::atanh")]
-internal sealed class AtanhOperator() : UnaryMethodOperator<Onnxify.Atanh>("Atanh", "atanh", supportedInputTypes: PointwiseSupportedElementTypes.FloatUnaryCpu);
+internal sealed class AtanhOperator() : UnaryMethodOperator<Onnxify.Atanh>("Atanh", "atanh", supportedInputTypes: PointwiseSupportedElementTypes.Float32UnaryCpu);
 
 [CompilerTorchOperator("aten::atan")]
-internal sealed class AtanOperator() : UnaryMethodOperator<Onnxify.Atan>("Atan", "atan", supportedInputTypes: PointwiseSupportedElementTypes.FloatUnaryCpu);
+internal sealed class AtanOperator() : UnaryMethodOperator<Onnxify.Atan>("Atan", "atan", supportedInputTypes: PointwiseSupportedElementTypes.Float32UnaryCpu);
 
 [CompilerTorchOperator("aten::logical_and")]
 internal sealed class AndOperator()
@@ -137,10 +145,10 @@ internal sealed class AndOperator()
 internal sealed class CeilOperator() : UnaryMethodOperator<Onnxify.Ceil>("Ceil", "ceil", supportedInputTypes: PointwiseSupportedElementTypes.FloatUnaryCpu);
 
 [CompilerTorchOperator("aten::cosh")]
-internal sealed class CoshOperator() : UnaryMethodOperator<Onnxify.Cosh>("Cosh", "cosh", supportedInputTypes: PointwiseSupportedElementTypes.FloatUnaryCpu);
+internal sealed class CoshOperator() : UnaryMethodOperator<Onnxify.Cosh>("Cosh", "cosh", supportedInputTypes: PointwiseSupportedElementTypes.Float32UnaryCpu);
 
 [CompilerTorchOperator("aten::cos")]
-internal sealed class CosOperator() : UnaryMethodOperator<Onnxify.Cos>("Cos", "cos", supportedInputTypes: PointwiseSupportedElementTypes.FloatUnaryCpu);
+internal sealed class CosOperator() : UnaryMethodOperator<Onnxify.Cos>("Cos", "cos", supportedInputTypes: PointwiseSupportedElementTypes.Float32UnaryCpu);
 
 [CompilerTorchOperator("aten::div.Tensor")]
 [CompilerTorchOperator("aten::div.Scalar")]
@@ -148,8 +156,14 @@ internal sealed class CosOperator() : UnaryMethodOperator<Onnxify.Cos>("Cos", "c
 [CompilerTorchOperator("aten::divide.Scalar")]
 [CompilerTorchOperator("aten::true_divide.Tensor")]
 [CompilerTorchOperator("aten::true_divide.Scalar")]
-internal sealed class DivOperator() : BinaryArithmeticOperator<Onnxify.Div>("Div", "div", "/")
+internal sealed class DivOperator() : BinaryArithmeticOperator<Onnxify.Div>(
+    "Div",
+    "div",
+    "/",
+    ["torch.div", "Tensor.div", "torch.divide", "Tensor.divide", "torch.true_divide", "Tensor.true_divide"])
 {
+    protected override bool AllowsExplicitNullOptionalArgument => true;
+
     public override string? ValidateOnnxNode(
         OnnxNode node,
         IReadOnlyDictionary<string, CompilerType> knownTypes)
@@ -186,7 +200,7 @@ internal sealed class EqualOperator() : BinaryOperator<Onnxify.Equal>("Equal", "
 
 [CompilerTorchOperator("aten::erf")]
 [CompilerTorchOperator("aten::special_erf")]
-internal sealed class ErfOperator() : UnaryMethodOperator<Onnxify.Erf>("Erf", "erf", supportedInputTypes: PointwiseSupportedElementTypes.Float16AndFloatCpu);
+internal sealed class ErfOperator() : UnaryMethodOperator<Onnxify.Erf>("Erf", "erf", supportedInputTypes: PointwiseSupportedElementTypes.Float16AndFloat32Cpu);
 
 [CompilerTorchOperator("aten::exp")]
 internal sealed class ExpOperator() : UnaryMethodOperator<Onnxify.Exp>("Exp", "exp", supportedInputTypes: PointwiseSupportedElementTypes.FloatUnaryCpu);
@@ -197,7 +211,9 @@ internal sealed class FloorOperator() : UnaryMethodOperator<Onnxify.Floor>("Floo
 [CompilerTorchOperator("aten::gt.Tensor")]
 [CompilerTorchOperator("aten::gt.Scalar")]
 [CompilerTorchOperator("aten::greater.Tensor")]
-internal sealed class GreaterOperator() : BinaryOperator<Onnxify.Greater>("Greater", "gt", true, CompilerElementType.Boolean, binaryToken: ">")
+internal sealed class GreaterOperator() : BinaryOperator<Onnxify.Greater>(
+    "Greater", "gt", true, CompilerElementType.Boolean, binaryToken: ">",
+    forms: ["torch.gt", "Tensor.gt", "torch.greater", "Tensor.greater"])
 {
     public override string? ValidateOnnxNode(OnnxNode node, IReadOnlyDictionary<string, CompilerType> knownTypes) => ValidateComparison(node, knownTypes);
     private static string? ValidateComparison(OnnxNode node, IReadOnlyDictionary<string, CompilerType> knownTypes)
@@ -211,7 +227,9 @@ internal sealed class GreaterOperator() : BinaryOperator<Onnxify.Greater>("Great
 [CompilerTorchOperator("aten::ge.Tensor")]
 [CompilerTorchOperator("aten::ge.Scalar")]
 [CompilerTorchOperator("aten::greater_equal.Tensor")]
-internal sealed class GreaterOrEqualOperator() : BinaryOperator<Onnxify.GreaterOrEqual>("GreaterOrEqual", "ge", true, CompilerElementType.Boolean, binaryToken: ">=")
+internal sealed class GreaterOrEqualOperator() : BinaryOperator<Onnxify.GreaterOrEqual>(
+    "GreaterOrEqual", "ge", true, CompilerElementType.Boolean, binaryToken: ">=",
+    forms: ["torch.ge", "Tensor.ge", "torch.greater_equal", "Tensor.greater_equal"])
 {
     public override string? ValidateOnnxNode(OnnxNode node, IReadOnlyDictionary<string, CompilerType> knownTypes)
     {
@@ -222,12 +240,18 @@ internal sealed class GreaterOrEqualOperator() : BinaryOperator<Onnxify.GreaterO
 }
 
 [CompilerTorchOperator("aten::isnan")]
-internal sealed class IsNaNOperator() : UnaryMethodOperator<Onnxify.IsNaN>("IsNaN", "isnan", CompilerElementType.Boolean);
+internal sealed class IsNaNOperator() : UnaryMethodOperator<Onnxify.IsNaN>(
+    "IsNaN",
+    "isnan",
+    CompilerElementType.Boolean,
+    supportedInputTypes: PointwiseSupportedElementTypes.FloatClassificationCpu);
 
 [CompilerTorchOperator("aten::lt.Tensor")]
 [CompilerTorchOperator("aten::lt.Scalar")]
 [CompilerTorchOperator("aten::less.Tensor")]
-internal sealed class LessOperator() : BinaryOperator<Onnxify.Less>("Less", "lt", true, CompilerElementType.Boolean, binaryToken: "<")
+internal sealed class LessOperator() : BinaryOperator<Onnxify.Less>(
+    "Less", "lt", true, CompilerElementType.Boolean, binaryToken: "<",
+    forms: ["torch.lt", "Tensor.lt", "torch.less", "Tensor.less"])
 {
     public override string? ValidateOnnxNode(OnnxNode node, IReadOnlyDictionary<string, CompilerType> knownTypes)
     {
@@ -240,7 +264,9 @@ internal sealed class LessOperator() : BinaryOperator<Onnxify.Less>("Less", "lt"
 [CompilerTorchOperator("aten::le.Tensor")]
 [CompilerTorchOperator("aten::le.Scalar")]
 [CompilerTorchOperator("aten::less_equal.Tensor")]
-internal sealed class LessOrEqualOperator() : BinaryOperator<Onnxify.LessOrEqual>("LessOrEqual", "le", true, CompilerElementType.Boolean, binaryToken: "<=")
+internal sealed class LessOrEqualOperator() : BinaryOperator<Onnxify.LessOrEqual>(
+    "LessOrEqual", "le", true, CompilerElementType.Boolean, binaryToken: "<=",
+    forms: ["torch.le", "Tensor.le", "torch.less_equal", "Tensor.less_equal"])
 {
     public override string? ValidateOnnxNode(OnnxNode node, IReadOnlyDictionary<string, CompilerType> knownTypes)
     {
@@ -284,7 +310,11 @@ internal sealed class MinOperator() : BinaryMethodOperator<Onnxify.Min>("Min", "
 [CompilerTorchOperator("aten::mul")]
 [CompilerTorchOperator("aten::mul.Tensor")]
 [CompilerTorchOperator("aten::multiply.Tensor")]
-internal sealed class MulOperator() : BinaryArithmeticOperator<Onnxify.Mul>("Mul", "mul", "*")
+internal sealed class MulOperator() : BinaryArithmeticOperator<Onnxify.Mul>(
+    "Mul",
+    "mul",
+    "*",
+    ["torch.mul", "Tensor.mul", "torch.multiply"])
 {
     public override string? ValidateOnnxNode(OnnxNode node, IReadOnlyDictionary<string, CompilerType> knownTypes)
     {
@@ -326,11 +356,28 @@ internal sealed class XorOperator()
 [CompilerTorchOperator("aten::reciprocal")]
 internal sealed class ReciprocalOperator() : UnaryMethodOperator<Onnxify.Reciprocal>("Reciprocal", "reciprocal", supportedInputTypes: PointwiseSupportedElementTypes.FloatUnaryCpu);
 
-[CompilerTorchOperator("aten::sign")]
-internal sealed class SignOperator() : UnaryMethodOperator<Onnxify.Sign>("Sign", "sign", supportedInputTypes: PointwiseSupportedElementTypes.Sign);
+internal sealed class SignOperator() : UnaryMethodOperator<Onnxify.Sign>("Sign", "sign", supportedInputTypes: PointwiseSupportedElementTypes.Sign)
+{
+    public override IReadOnlyCollection<CompilerTorchSharpForm> TorchSharpForms { get; } = [];
+    public override string? TorchSharpMethod => null;
+
+    public override string PrintTorchSharp(
+        CompilerOnnxStep operation,
+        CompilerTorchSharpPrintContext context)
+    {
+        var input = CompilerCSharpNaming.Identifier(operation.Node.Inputs[0].Name);
+        if (context.TryGetValueType(operation.Node.Inputs[0].Name, out var valueType)
+            && valueType is CompilerTensorType { ElementType: CompilerElementType.Float32 or CompilerElementType.Float64 })
+        {
+            return $"torch.where(torch.isnan({input}), {input}, {input}.sign())";
+        }
+
+        return $"{input}.sign()";
+    }
+}
 
 [CompilerTorchOperator("aten::sinh")]
-internal sealed class SinhOperator() : UnaryMethodOperator<Onnxify.Sinh>("Sinh", "sinh", supportedInputTypes: PointwiseSupportedElementTypes.FloatUnaryCpu);
+internal sealed class SinhOperator() : UnaryMethodOperator<Onnxify.Sinh>("Sinh", "sinh", supportedInputTypes: PointwiseSupportedElementTypes.Float32UnaryCpu);
 
 [CompilerTorchOperator("aten::sin")]
 internal sealed class SinOperator() : UnaryMethodOperator<Onnxify.Sin>("Sin", "sin", supportedInputTypes: PointwiseSupportedElementTypes.FloatUnaryCpu);
@@ -342,8 +389,14 @@ internal sealed class SqrtOperator() : UnaryMethodOperator<Onnxify.Sqrt>("Sqrt",
 [CompilerTorchOperator("aten::sub.Scalar")]
 [CompilerTorchOperator("aten::subtract.Tensor")]
 [CompilerTorchOperator("aten::subtract.Scalar")]
-internal sealed class SubOperator() : BinaryArithmeticOperator<Onnxify.Sub>("Sub", "sub", "-")
+internal sealed class SubOperator() : BinaryArithmeticOperator<Onnxify.Sub>(
+    "Sub",
+    "sub",
+    "-",
+    ["torch.sub", "Tensor.sub", "torch.subtract", "Tensor.subtract"])
 {
+    protected override bool AllowsExplicitDefaultAlpha => true;
+
     public override string? ValidateOnnxNode(OnnxNode node, IReadOnlyDictionary<string, CompilerType> knownTypes)
     {
         var broadcastError = base.ValidateOnnxNode(node, knownTypes);
@@ -356,5 +409,5 @@ internal sealed class SubOperator() : BinaryArithmeticOperator<Onnxify.Sub>("Sub
 }
 
 [CompilerTorchOperator("aten::tan")]
-internal sealed class TanOperator() : UnaryMethodOperator<Onnxify.Tan>("Tan", "tan", supportedInputTypes: PointwiseSupportedElementTypes.FloatUnaryCpu);
+internal sealed class TanOperator() : UnaryMethodOperator<Onnxify.Tan>("Tan", "tan", supportedInputTypes: PointwiseSupportedElementTypes.Float32UnaryCpu);
 
