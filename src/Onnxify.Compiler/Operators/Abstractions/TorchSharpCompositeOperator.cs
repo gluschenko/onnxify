@@ -32,6 +32,8 @@ internal abstract class TorchSharpCompositeOperator : CompilerOperator
         return false;
     }
 
+    protected virtual double? DefaultScalarOperandValue => null;
+
     public override string PrintTorchSharp(CompilerOnnxStep operation)
     {
         if (TorchSharpForms.Count != 1)
@@ -80,6 +82,22 @@ internal abstract class TorchSharpCompositeOperator : CompilerOperator
             }
 
             throw context.Unsupported(operand, $"TorchSharp '{OnnxName}' requires tensor operands in this position.");
+        }
+
+        if (operands.Length < MaximumInputCount && DefaultScalarOperandValue is double defaultScalar)
+        {
+            var index = operands.Length;
+            if (!AllowsScalarOperand(index)
+                || !context.TryAddScalarInitializer(
+                    this,
+                    index,
+                    new CompilerLiteralExpression(new CompilerFloatingPointLiteral(CompilerElementType.Float32, defaultScalar), expression.Span),
+                    out var scalar))
+            {
+                throw context.Unsupported(expression, $"TorchSharp '{OnnxName}' could not apply its default scalar operand.");
+            }
+
+            inputs.Add(scalar);
         }
 
         context.AddOperation(this, inputs, span: expression.Span);
@@ -197,14 +215,14 @@ internal abstract class TorchSharpCompositeOperator : CompilerOperator
             }
 
             var castLike = new OnnxEdge(castLikeName);
-            graph.AddNode(new OnnxNode(
+            graph.AddNode(new Onnxify.CastLike(
                 $"{name}__cast_like_node",
-                "CastLike",
-                string.Empty,
-                string.Empty,
-                [graph.GetValue(name) as OnnxTensor ?? graph.AddTensor(name, [], [(float)value]), Input(operation)],
-                [castLike],
-                []));
+                new Onnxify.CastLikeInputOutputOptions
+                {
+                    Input = graph.GetValue(name) as OnnxTensor ?? graph.AddTensor(name, [], [(float)value]),
+                    TargetType = Input(operation),
+                    Output = castLike,
+                }));
             return castLike;
         }
 

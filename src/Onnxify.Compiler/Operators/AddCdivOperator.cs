@@ -9,8 +9,9 @@ internal sealed class AddCdivOperator() : TorchSharpCompositeOperator("AddCdiv",
     protected override IReadOnlyCollection<CompilerElementType> SupportedTensorInputTypes =>
     [CompilerElementType.Float16, CompilerElementType.Float32, CompilerElementType.Float64];
 
-    public override int MinimumInputCount => 4;
+    public override int MinimumInputCount => 3;
     public override int MaximumInputCount => 4;
+    protected override double? DefaultScalarOperandValue => 1d;
 
     public override bool TryScanOnnxSubgraph(
         CompilerOnnxSubgraphScanContext context,

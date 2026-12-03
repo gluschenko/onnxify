@@ -8,8 +8,19 @@ namespace Onnxify.Compiler.Operators;
 [CompilerTorchOperator("aten::clamp_min.Tensor")]
 [CompilerTorchOperator("aten::clamp_max")]
 [CompilerTorchOperator("aten::clamp_max.Tensor")]
+[CompilerTorchOperator("aten::hardtanh")]
 internal sealed class ClipOperator() : CompilerOperator<Onnxify.Clip>(CompilerOperatorIdentity.Onnx("Clip"))
 {
+    private static readonly IReadOnlyCollection<CompilerElementType> SUPPORTED_CLIP_TYPES =
+    [
+        CompilerElementType.Float16,
+        CompilerElementType.Float32,
+        CompilerElementType.Float64,
+        CompilerElementType.Int8,
+        CompilerElementType.Int32,
+        CompilerElementType.Int64,
+    ];
+
     public override CompilerOperationCapability Capability => CompilerOperationCapability.Bidirectional;
     public override int MinimumInputCount => 1;
     public override int MaximumInputCount => 3;
@@ -22,6 +33,7 @@ internal sealed class ClipOperator() : CompilerOperator<Onnxify.Clip>(CompilerOp
         CompilerTorchSharpForm.Call("Tensor.clamp_min"),
         CompilerTorchSharpForm.Call("torch.clamp_max"),
         CompilerTorchSharpForm.Call("Tensor.clamp_max"),
+        CompilerTorchSharpForm.Call("torch.nn.functional.hardtanh"),
     ];
 
     public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
@@ -38,12 +50,17 @@ internal sealed class ClipOperator() : CompilerOperator<Onnxify.Clip>(CompilerOp
             .ToArray();
         var clampMinimum = context.CallName is "torch.clamp_min" or "Tensor.clamp_min";
         var clampMaximum = context.CallName is "torch.clamp_max" or "Tensor.clamp_max";
+        var hardTanh = context.CallName is "torch.nn.functional.hardtanh";
+        if (hardTanh && (operands.Length is < 1 or > 3))
+        {
+            throw context.Unsupported(expression, "TorchSharp hardtanh requires an input and optional minimum and maximum scalar bounds.");
+        }
         if ((clampMinimum || clampMaximum) && operands.Length != 2)
         {
             throw context.Unsupported(expression, "TorchSharp clamp_min and clamp_max require an input and exactly one bound.");
         }
 
-        if (!clampMinimum && !clampMaximum && operands.Length != 3)
+        if (!clampMinimum && !clampMaximum && !hardTanh && operands.Length != 3)
         {
             throw context.Unsupported(
                 expression,
@@ -51,9 +68,19 @@ internal sealed class ClipOperator() : CompilerOperator<Onnxify.Clip>(CompilerOp
         }
 
         var input = context.RequireTensorReference(operands[0], OnnxName);
+        var inputElementType = context.Inputs
+            .First(value => string.Equals(value.Name, input.Name, StringComparison.Ordinal))
+            .Type is CompilerTensorType inputTensorType
+                ? inputTensorType.ElementType
+                : CompilerElementType.Float32;
         CompilerExpression? minimumExpression = null;
         CompilerExpression? maximumExpression = null;
-        if (clampMinimum)
+        if (hardTanh)
+        {
+            minimumExpression = operands.Length >= 2 ? operands[1] : null;
+            maximumExpression = operands.Length >= 3 ? operands[2] : null;
+        }
+        else if (clampMinimum)
         {
             minimumExpression = operands[1];
         }
@@ -81,8 +108,12 @@ internal sealed class ClipOperator() : CompilerOperator<Onnxify.Clip>(CompilerOp
             return true;
         }
 
-        var minimum = clampMinimum ? AddBound(operands[1], "min") : clampMaximum ? null : AddBound(operands[1], "min");
-        var maximum = clampMaximum ? AddBound(operands[1], "max") : clampMinimum ? null : AddBound(operands[2], "max");
+        var minimum = hardTanh
+            ? minimumExpression is null ? AddDefaultBound(-1f, "min") : AddBound(minimumExpression, "min")
+            : clampMinimum ? AddBound(operands[1], "min") : clampMaximum ? null : AddBound(operands[1], "min");
+        var maximum = hardTanh
+            ? maximumExpression is null ? AddDefaultBound(1f, "max") : AddBound(maximumExpression, "max")
+            : clampMaximum ? AddBound(operands[1], "max") : clampMinimum ? null : AddBound(operands[2], "max");
         var node = new Onnxify.Clip(
             OnnxName.ToLowerInvariant(),
             new Onnxify.ClipInputOutputOptions
@@ -183,21 +214,38 @@ internal sealed class ClipOperator() : CompilerOperator<Onnxify.Clip>(CompilerOp
                 return new OnnxEdge(context.RequireTensorReference(reference, OnnxName).Name);
             }
 
-            var value = ReadFloatLiteral(bound);
+            var value = ReadNumericLiteral(bound);
             var name = $"__clip_{label}_{context.Outputs[0].Name}";
+            var type = new CompilerTensorType(inputElementType, Array.Empty<CompilerDimension>());
             context.Builder.AddStateMember(
                 new CompilerStateMember(
                     name,
                     CompilerStateMemberKind.Initializer,
-                    new CompilerTensorType(CompilerElementType.Float32, Array.Empty<CompilerDimension>()),
+                    type,
                     new CompilerTensorLiteral(
-                        CompilerElementType.Float32,
+                        inputElementType,
                         Array.Empty<CompilerDimension>(),
-                        [new CompilerFloatingPointLiteral(CompilerElementType.Float32, value)])));
+                        [CreateBoundLiteral(value)])));
             return new OnnxEdge(name);
         }
 
-        float ReadFloatLiteral(CompilerExpression bound)
+        OnnxEdge AddDefaultBound(float value, string label)
+        {
+            var name = $"__clip_{label}_{context.Outputs[0].Name}";
+            var type = new CompilerTensorType(inputElementType, Array.Empty<CompilerDimension>());
+            context.Builder.AddStateMember(
+                new CompilerStateMember(
+                    name,
+                    CompilerStateMemberKind.Initializer,
+                    type,
+                    new CompilerTensorLiteral(
+                        inputElementType,
+                        Array.Empty<CompilerDimension>(),
+                        [CreateBoundLiteral(value)])));
+            return new OnnxEdge(name);
+        }
+
+        double ReadNumericLiteral(CompilerExpression bound)
         {
             if (bound is CompilerUnaryExpression
                 {
@@ -205,7 +253,7 @@ internal sealed class ClipOperator() : CompilerOperator<Onnxify.Clip>(CompilerOp
                     Expression: CompilerLiteralExpression { Literal: CompilerFloatingPointLiteral negative },
                 })
             {
-                return -(float)negative.Value;
+                return -negative.Value;
             }
 
             if (bound is CompilerUnaryExpression
@@ -219,7 +267,7 @@ internal sealed class ClipOperator() : CompilerOperator<Onnxify.Clip>(CompilerOp
 
             if (bound is CompilerLiteralExpression { Literal: CompilerFloatingPointLiteral floatingPoint })
             {
-                return (float)floatingPoint.Value;
+                return floatingPoint.Value;
             }
 
             if (bound is CompilerLiteralExpression { Literal: CompilerSignedIntegerLiteral integer })
@@ -232,7 +280,27 @@ internal sealed class ClipOperator() : CompilerOperator<Onnxify.Clip>(CompilerOp
                 return unsignedInteger.Value;
             }
 
-            throw context.Unsupported(bound, "TorchSharp clamp bounds must be Float32 compile-time scalar values or null.");
+            throw context.Unsupported(bound, "TorchSharp clamp bounds must be compile-time numeric scalar values or null.");
+        }
+
+        CompilerScalarLiteral CreateBoundLiteral(double value)
+        {
+            try
+            {
+                return inputElementType switch
+                {
+                    CompilerElementType.Float16 or CompilerElementType.Float32 or CompilerElementType.Float64 =>
+                        new CompilerFloatingPointLiteral(inputElementType, value),
+                    CompilerElementType.Int8 => new CompilerSignedIntegerLiteral(inputElementType, checked((sbyte)Math.Truncate(value))),
+                    CompilerElementType.Int32 => new CompilerSignedIntegerLiteral(inputElementType, checked((int)Math.Truncate(value))),
+                    CompilerElementType.Int64 => new CompilerSignedIntegerLiteral(inputElementType, checked((long)Math.Truncate(value))),
+                    _ => throw context.Unsupported(expression, $"TorchSharp clamp does not support '{inputElementType}' bounds."),
+                };
+            }
+            catch (OverflowException)
+            {
+                throw context.Unsupported(expression, $"TorchSharp clamp bound is outside the range of '{inputElementType}'.");
+            }
         }
     }
 
@@ -270,13 +338,16 @@ internal sealed class ClipOperator() : CompilerOperator<Onnxify.Clip>(CompilerOp
 
             if (context.TryGetTensorInitializer(bound.Name, out var initializer)
                 && initializer is { Dimensions.Count: 0, Values.Count: 1 }
-                && initializer.Values[0] is CompilerFloatingPointLiteral value
-                && value.ElementType == CompilerElementType.Float32)
+                && TryFormatScalar(initializer.Values[0], out var scalar))
             {
-                return Float((float)value.Value);
+                return scalar;
             }
 
-            return $"{CompilerCSharpNaming.Identifier(bound.Name)}.item<float>()";
+            var scalarType = context.TryGetValueType(bound.Name, out var boundType)
+                && boundType is CompilerTensorType tensorType
+                    ? CSharpScalarType(tensorType.ElementType)
+                    : "float";
+            return $"{CompilerCSharpNaming.Identifier(bound.Name)}.item<{scalarType}>()";
         }
     }
 
@@ -299,6 +370,27 @@ internal sealed class ClipOperator() : CompilerOperator<Onnxify.Clip>(CompilerOp
                 ? inputTensor.ElementType
                 : null;
 
+        if (inputElementType is { } knownInputElementType && !SUPPORTED_CLIP_TYPES.Contains(knownInputElementType))
+        {
+            return $"Compiler Clip does not support input element type '{knownInputElementType}' in the ONNX Runtime CPU and TorchLib intersection.";
+        }
+
+        if (inputElementType is { } knownOutputComparisonInputType
+            && knownTypes.TryGetValue(clip.Output.Name, out var outputType))
+        {
+            if (outputType is not CompilerTensorType outputTensorType)
+            {
+                return "Compiler Clip requires a tensor output.";
+            }
+
+            if (knownOutputComparisonInputType != outputTensorType.ElementType)
+            {
+                return $"Compiler Clip output element type '{outputTensorType.ElementType}' must match input element type '{knownOutputComparisonInputType}'.";
+            }
+        }
+
+        CompilerElementType? firstBoundElementType = null;
+
         foreach (var bound in new[] { clip.Min, clip.Max })
         {
             if (bound is null || !knownTypes.TryGetValue(bound.Name, out var type))
@@ -307,19 +399,59 @@ internal sealed class ClipOperator() : CompilerOperator<Onnxify.Clip>(CompilerOp
             }
 
             if (type is not CompilerTensorType tensorType
-                || tensorType.ElementType != CompilerElementType.Float32
                 || tensorType.Dimensions is null
                 || tensorType.Dimensions.Any(static dimension => dimension is not CompilerFixedDimension { Value: 1 }))
             {
-                return "Compiler Clip supports Float32 scalar or statically known single-element min and max inputs only.";
+                return "Compiler Clip supports scalar or statically known single-element min and max inputs only.";
             }
 
-            if (inputElementType is { } knownInputElementType && knownInputElementType != CompilerElementType.Float32)
+            if (!SUPPORTED_CLIP_TYPES.Contains(tensorType.ElementType))
             {
-                return $"Compiler Clip scalar bounds are Float32, but the input tensor is '{knownInputElementType}'.";
+                return $"Compiler Clip does not support bound element type '{tensorType.ElementType}' in the ONNX Runtime CPU and TorchLib intersection.";
             }
+
+            if (inputElementType is { } knownInputType && knownInputType != tensorType.ElementType)
+            {
+                return $"Compiler Clip bound element type '{tensorType.ElementType}' must match input element type '{knownInputType}'.";
+            }
+
+            if (firstBoundElementType is { } firstType && firstType != tensorType.ElementType)
+            {
+                return $"Compiler Clip min and max element types must match; found '{firstType}' and '{tensorType.ElementType}'.";
+            }
+
+            firstBoundElementType ??= tensorType.ElementType;
         }
 
         return null;
     }
+
+    private static bool TryFormatScalar(CompilerLiteral literal, out string formatted)
+    {
+        formatted = literal switch
+        {
+            CompilerFloatingPointLiteral value when value.ElementType == CompilerElementType.Float64 =>
+                value.Value.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "d",
+            CompilerFloatingPointLiteral value => Float((float)value.Value),
+            CompilerSignedIntegerLiteral value when value.ElementType == CompilerElementType.Int64 =>
+                value.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) + "L",
+            CompilerSignedIntegerLiteral value => value.Value.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            CompilerUnsignedIntegerLiteral value when value.ElementType == CompilerElementType.UInt64 =>
+                value.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) + "UL",
+            CompilerUnsignedIntegerLiteral value => value.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) + "U",
+            _ => string.Empty,
+        };
+        return formatted.Length > 0;
+    }
+
+    private static string CSharpScalarType(CompilerElementType elementType) => elementType switch
+    {
+        CompilerElementType.Float16 => "Half",
+        CompilerElementType.Float32 => "float",
+        CompilerElementType.Float64 => "double",
+        CompilerElementType.Int8 => "sbyte",
+        CompilerElementType.Int32 => "int",
+        CompilerElementType.Int64 => "long",
+        _ => "float",
+    };
 }

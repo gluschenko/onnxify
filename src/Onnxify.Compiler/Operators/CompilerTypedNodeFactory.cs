@@ -1104,11 +1104,11 @@
                         Y = GetOutput(0),
                         YH = GetOutput(1),
                         YC = GetOutput(2),
-                        ActivationAlpha = GetAttribute<float[]>(attributes, "activation_alpha"),
-                        ActivationBeta = GetAttribute<float[]>(attributes, "activation_beta"),
-                        Activations = GetAttribute<string[]>(attributes, "activations"),
+                        ActivationAlpha = GetReferenceAttribute<float[]>(attributes, "activation_alpha"),
+                        ActivationBeta = GetReferenceAttribute<float[]>(attributes, "activation_beta"),
+                        Activations = GetReferenceAttribute<string[]>(attributes, "activations"),
                         Clip = GetAttribute<float>(attributes, "clip"),
-                        Direction = GetAttribute<string>(attributes, "direction"),
+                        Direction = GetReferenceAttribute<string>(attributes, "direction"),
                         HiddenSize = GetAttribute<long>(attributes, "hidden_size"),
                         InputForget = GetAttribute<long>(attributes, "input_forget"),
                         Layout = GetAttribute<long>(attributes, "layout"),
@@ -1155,10 +1155,16 @@
                 : throw new InvalidOperationException($"Generated factory returned an unexpected node type for '{typeof(TNode).FullName}'.");
         }
 
-        private static T? GetAttribute<T>(IReadOnlyList<OnnxAttribute> attributes, string name)
+        private static T? GetAttribute<T>(IReadOnlyList<OnnxAttribute> attributes, string name) where T : struct
         {
             var attribute = attributes.SingleOrDefault(attribute => string.Equals(attribute.Name, name, StringComparison.Ordinal));
-            return attribute?.GetValue() is T value ? value : default;
+            return attribute?.GetValue() is T value ? value : null;
+        }
+
+        private static T? GetReferenceAttribute<T>(IReadOnlyList<OnnxAttribute> attributes, string name) where T : class
+        {
+            var attribute = attributes.SingleOrDefault(attribute => string.Equals(attribute.Name, name, StringComparison.Ordinal));
+            return attribute?.GetValue() as T;
         }
     }
 }

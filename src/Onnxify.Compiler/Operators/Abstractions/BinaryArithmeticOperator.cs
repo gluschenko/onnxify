@@ -29,8 +29,12 @@ internal abstract class BinaryArithmeticOperator<TNode> : BinaryOperator<TNode>
     protected static IReadOnlyCollection<CompilerElementType> RealOrUInt8CpuTypes => REAL_OR_UINT8_CPU_TYPES;
     protected static IReadOnlyCollection<CompilerElementType> FloatCpuTypes => FLOAT_CPU_TYPES;
 
-    protected BinaryArithmeticOperator(string name, string methodName, string token)
-        : base(name, methodName, supportsBroadcast: true, binaryToken: token)
+    protected BinaryArithmeticOperator(
+        string name,
+        string methodName,
+        string token,
+        IEnumerable<string>? forms = null)
+        : base(name, methodName, supportsBroadcast: true, binaryToken: token, forms: forms)
     {
         OperatorTokenValue = token;
     }

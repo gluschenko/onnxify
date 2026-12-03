@@ -12,8 +12,9 @@ internal sealed class AddCmulOperator() : TorchSharpCompositeOperator("AddCmul",
         CompilerElementType.Int8, CompilerElementType.Int16, CompilerElementType.Int32, CompilerElementType.Int64,
     ];
 
-    public override int MinimumInputCount => 4;
+    public override int MinimumInputCount => 3;
     public override int MaximumInputCount => 4;
+    protected override double? DefaultScalarOperandValue => 1d;
 
     public override bool TryScanOnnxSubgraph(
         CompilerOnnxSubgraphScanContext context,

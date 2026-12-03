@@ -13,4 +13,19 @@ internal sealed class CompilerTorchSharpPrintContext(CompilerComputationTree tre
         tensor = initializer?.Value as CompilerTensorLiteral;
         return tensor is not null;
     }
+
+    public bool TryGetValueType(string name, out CompilerType? type)
+    {
+        type = tree.Inputs
+            .Concat(tree.Outputs)
+            .Concat(tree.IntermediateValues)
+            .FirstOrDefault(value => string.Equals(value.Name, name, StringComparison.Ordinal))
+            ?.Type;
+        type ??= tree.Parameters
+            .Concat(tree.Buffers)
+            .Concat(tree.Initializers)
+            .FirstOrDefault(member => string.Equals(member.Name, name, StringComparison.Ordinal))
+            ?.Type;
+        return type is not null;
+    }
 }

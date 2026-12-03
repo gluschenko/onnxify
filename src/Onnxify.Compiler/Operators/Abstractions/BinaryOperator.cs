@@ -41,6 +41,8 @@ internal abstract class BinaryOperator<TNode> : BroadcastOperator<TNode>
 
     private string OperatorTokenValue { get; }
     protected virtual string OperatorToken => OperatorTokenValue;
+    protected virtual bool AllowsExplicitDefaultAlpha => false;
+    protected virtual bool AllowsExplicitNullOptionalArgument => false;
 
     public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
     {
@@ -54,6 +56,21 @@ internal abstract class BinaryOperator<TNode> : BroadcastOperator<TNode>
                 .ToArray(),
             _ => Array.Empty<CompilerExpression>(),
         };
+        if ((AllowsExplicitDefaultAlpha || AllowsExplicitNullOptionalArgument) && operands.Count == 3)
+        {
+            var hasDefaultValue = AllowsExplicitDefaultAlpha && IsOneScalarLiteral(operands[2]);
+            var hasExplicitNull = AllowsExplicitNullOptionalArgument
+                && operands[2] is CompilerLiteralExpression { Literal: CompilerNullLiteral };
+            if (!hasDefaultValue && !hasExplicitNull)
+            {
+                throw context.Unsupported(
+                    expression,
+                    $"TorchSharp '{OnnxName}' supports only its default value for this optional argument.");
+            }
+
+            operands = [operands[0], operands[1]];
+        }
+
         if (operands.Count != 2)
         {
             throw context.Unsupported(expression, $"TorchSharp operator '{OnnxName}' requires exactly two operands.");
@@ -84,5 +101,12 @@ internal abstract class BinaryOperator<TNode> : BroadcastOperator<TNode>
         context.AddOperation(this, references, span: expression.Span);
         return true;
     }
+
+    private static bool IsOneScalarLiteral(CompilerExpression expression) => expression is CompilerLiteralExpression
+    {
+        Literal: CompilerFloatingPointLiteral { Value: 1d }
+            or CompilerSignedIntegerLiteral { Value: 1 }
+            or CompilerUnsignedIntegerLiteral { Value: 1 },
+    };
 }
 

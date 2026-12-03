@@ -6,7 +6,46 @@ namespace Onnxify.Compiler.Operators;
 [CompilerTorchOperator("aten::type_as")]
 internal sealed class CastOperator() : UnaryOperator<Onnxify.Cast>("Cast", "to_type", ["Tensor.to_type"])
 {
-    public override IReadOnlyList<string> AttributeNames { get; } = ["to"];
+    public override IReadOnlyList<string> AttributeNames { get; } = ["round_mode", "saturate", "to"];
+
+    public override string? ValidateOnnxNode(OnnxNode node, IReadOnlyDictionary<string, CompilerType> knownTypes)
+    {
+        if (node is not Onnxify.Cast cast)
+        {
+            return $"Cast requires the generated node type '{nameof(Onnxify.Cast)}'.";
+        }
+
+        if (!IsTorchSharpTarget(cast.To))
+        {
+            return $"ONNX Cast target element type '{cast.To}' is not supported by TorchSharp ScalarType.";
+        }
+
+        if (cast.RoundMode is not null
+            && !(string.Equals(cast.RoundMode, "up", StringComparison.Ordinal)
+                && node.Inputs.Count > 0
+                && knownTypes.TryGetValue(node.Inputs[0].Name, out var inputType)
+                && inputType is CompilerTensorType inputTensorType
+                && IsInteger(inputTensorType.ElementType)))
+        {
+            return $"ONNX Cast round_mode='{cast.RoundMode}' is unsupported because TorchSharp Tensor.to_type does not expose that rounding mode.";
+        }
+
+        return cast.Saturate is null or 1
+            ? null
+            : $"ONNX Cast saturate='{cast.Saturate}' is unsupported; only the default saturating behavior is supported.";
+    }
+
+    private static bool IsTorchSharpTarget(long typeCode)
+    {
+        return typeCode is 1 or 2 or 3 or 5 or 6 or 7 or 9 or 10 or 11 or 16;
+    }
+
+    private static bool IsInteger(CompilerElementType type)
+    {
+        return type is CompilerElementType.Int8 or CompilerElementType.Int16 or CompilerElementType.Int32 or CompilerElementType.Int64
+            or CompilerElementType.UInt8 or CompilerElementType.UInt16 or CompilerElementType.UInt32 or CompilerElementType.UInt64;
+    }
+
     public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
     {
         if (expression is not CompilerInvocationExpression invocation || context.Receiver is null || invocation.Arguments.Count != 1
@@ -35,18 +74,15 @@ internal sealed class CastOperator() : UnaryOperator<Onnxify.Cast>("Cast", "to_t
         var name = path.Split('.').Last();
         (code, _) = name switch
         {
-            "Float32" or "Float" => (1L, true),
-            "UInt8" or "Byte" => (2L, true),
-            "Int8" or "SByte" => (3L, true),
-            "UInt16" => (4L, true),
-            "Int16" or "Short" => (5L, true),
-            "Int32" or "Int" => (6L, true),
-            "Int64" or "Long" => (7L, true),
-            "Bool" or "Boolean" => (9L, true),
-            "Float16" or "Half" => (10L, true),
-            "Float64" or "Double" => (11L, true),
-            "UInt32" => (12L, true),
-            "UInt64" => (13L, true),
+            "Float32" => (1L, true),
+            "Byte" => (2L, true),
+            "Int8" => (3L, true),
+            "Int16" => (5L, true),
+            "Int32" => (6L, true),
+            "Int64" => (7L, true),
+            "Bool" => (9L, true),
+            "Float16" => (10L, true),
+            "Float64" => (11L, true),
             "BFloat16" => (16L, true),
             _ => (0L, false),
         };
@@ -66,15 +102,12 @@ internal sealed class CastOperator() : UnaryOperator<Onnxify.Cast>("Cast", "to_t
             1 => CompilerElementType.Float32,
             2 => CompilerElementType.UInt8,
             3 => CompilerElementType.Int8,
-            4 => CompilerElementType.UInt16,
             5 => CompilerElementType.Int16,
             6 => CompilerElementType.Int32,
             7 => CompilerElementType.Int64,
             9 => CompilerElementType.Boolean,
             10 => CompilerElementType.Float16,
             11 => CompilerElementType.Float64,
-            12 => CompilerElementType.UInt32,
-            13 => CompilerElementType.UInt64,
             16 => CompilerElementType.BFloat16,
             _ => null,
         };
@@ -85,17 +118,14 @@ internal sealed class CastOperator() : UnaryOperator<Onnxify.Cast>("Cast", "to_t
         var typeName = node.To switch
         {
             1 => "Float32",
-            2 => "UInt8",
+            2 => "Byte",
             3 => "Int8",
-            4 => "UInt16",
             5 => "Int16",
             6 => "Int32",
             7 => "Int64",
             9 => "Bool",
             10 => "Float16",
             11 => "Float64",
-            12 => "UInt32",
-            13 => "UInt64",
             16 => "BFloat16",
             _ => throw new CSharpCompilerDiagnosticException(
                 CompilerDiagnosticCodes.Unsupported,
