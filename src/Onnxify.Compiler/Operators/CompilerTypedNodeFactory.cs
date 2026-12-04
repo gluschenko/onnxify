@@ -149,6 +149,14 @@
                         }
                     );
                 },
+                [typeof(Onnxify.CastLike)] = static (name, inputs, outputs, attributes) => new Onnxify.CastLike(name, new Onnxify.CastLikeInputOutputOptions
+                {
+                    Input = inputs[0] ?? throw new InvalidOperationException("Missing input"),
+                    TargetType = inputs[1] ?? throw new InvalidOperationException("Missing target type"),
+                    Output = outputs[0] ?? throw new InvalidOperationException("Missing output"),
+                    RoundMode = GetReferenceAttribute<string>(attributes, "round_mode") ?? "up",
+                    Saturate = GetAttribute<long>(attributes, "saturate") ?? 1L,
+                }),
                 [typeof(Onnxify.Clip)] = static (name, inputs, outputs, onnxAttributes) =>
                 {
                     return new Onnxify.Clip(
@@ -881,6 +889,14 @@
                         }
                     );
                 },
+                [typeof(Onnxify.ReduceSum)] = static (name, inputs, outputs, attributes) => new Onnxify.ReduceSum(name, new Onnxify.ReduceSumInputOutputOptions
+                {
+                    Data = inputs[0] ?? throw new InvalidOperationException("Missing data"),
+                    Axes = inputs.Count > 1 && !string.IsNullOrEmpty(inputs[1]?.Name) ? inputs[1] : null,
+                    Keepdims = GetAttribute<long>(attributes, "keepdims") ?? 1L,
+                    NoopWithEmptyAxes = GetAttribute<long>(attributes, "noop_with_empty_axes") ?? 0L,
+                    Reduced = outputs[0] ?? throw new InvalidOperationException("Missing reduced output"),
+                }),
                 [typeof(Onnxify.Reshape)] = static (name, inputs, outputs, onnxAttributes) =>
                 {
                     var attributes = onnxAttributes.ToDictionary(attribute => attribute.Name, attribute => attribute.GetValue(), StringComparer.Ordinal);
@@ -1136,6 +1152,40 @@
                     BlockSize = GetAttribute<long>(attributes, "block_size"),
                     OutputDtype = GetAttribute<long>(attributes, "output_dtype"),
                 }),
+                [typeof(Onnxify.LRN)] = static (name, inputs, outputs, attributes) => new Onnxify.LRN(name, new Onnxify.LRNInputOutputOptions
+                {
+                    X = inputs[0] ?? throw new InvalidOperationException("Missing X"),
+                    Alpha = GetAttribute<float>(attributes, "alpha"),
+                    Beta = GetAttribute<float>(attributes, "beta"),
+                    Bias = GetAttribute<float>(attributes, "bias"),
+                    Size = GetAttribute<long>(attributes, "size") ?? 5L,
+                    Y = outputs[0] ?? throw new InvalidOperationException("Missing Y"),
+                }),
+                [typeof(Onnxify.MaxPool)] = static (name, inputs, outputs, attributes) => new Onnxify.MaxPool(name, new Onnxify.MaxPoolInputOutputOptions
+                {
+                    X = inputs[0] ?? throw new InvalidOperationException("Missing X"),
+                    AutoPad = GetReferenceAttribute<string>(attributes, "auto_pad"),
+                    CeilMode = GetAttribute<long>(attributes, "ceil_mode"),
+                    Dilations = GetReferenceAttribute<long[]>(attributes, "dilations"),
+                    KernelShape = GetReferenceAttribute<long[]>(attributes, "kernel_shape") ?? [1L, 1L],
+                    Pads = GetReferenceAttribute<long[]>(attributes, "pads"),
+                    StorageOrder = GetAttribute<long>(attributes, "storage_order"),
+                    Strides = GetReferenceAttribute<long[]>(attributes, "strides"),
+                    Y = outputs[0] ?? throw new InvalidOperationException("Missing Y"),
+                    Indices = outputs.Count > 1 ? outputs[1] : null,
+                }),
+                [typeof(Onnxify.Constant)] = static (name, _, outputs, attributes) => new Onnxify.Constant(name, new Onnxify.ConstantInputOutputOptions
+                {
+                    SparseValue = GetReferenceAttribute<OnnxSparseTensor>(attributes, "sparse_value"),
+                    Value = GetReferenceAttribute<OnnxTensor>(attributes, "value"),
+                    ValueFloat = GetAttribute<float>(attributes, "value_float"),
+                    ValueFloats = GetReferenceAttribute<float[]>(attributes, "value_floats"),
+                    ValueInt = GetAttribute<long>(attributes, "value_int"),
+                    ValueInts = GetReferenceAttribute<long[]>(attributes, "value_ints"),
+                    ValueString = GetReferenceAttribute<string>(attributes, "value_string"),
+                    ValueStrings = GetReferenceAttribute<string[]>(attributes, "value_strings"),
+                    Output = outputs[0] ?? throw new InvalidOperationException("Missing output"),
+                }),
             };
 
         public static TNode Create<TNode>(
@@ -1145,6 +1195,11 @@
             IReadOnlyList<OnnxAttribute> onnxAttributes
         ) where TNode : OnnxNode
         {
+            if (typeof(TNode) == typeof(OnnxNode))
+            {
+                throw new InvalidOperationException("The typed ONNX node factory cannot create the generic OnnxNode type.");
+            }
+
             if (!_factories.TryGetValue(typeof(TNode), out var factory))
             {
                 throw new InvalidOperationException($"No generated ONNX factory is registered for node type '{typeof(TNode).FullName}'.");

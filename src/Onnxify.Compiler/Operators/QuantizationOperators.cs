@@ -2,36 +2,6 @@ using Onnxify;
 
 namespace Onnxify.Compiler.Operators;
 
-internal abstract class GenericOnnxOperator(string name) : CompilerOperator(CompilerOperatorIdentity.Onnx(name))
-{
-    public override Type NodeType => typeof(OnnxNode);
-
-    public override CompilerOnnxStep ScanOnnx(OnnxNode node, string nodeName, CompilerSourceSpan? span) =>
-        new(node, Descriptor, span, nodeName);
-
-    public override CompilerOnnxStep CreateNode(
-        string nodeName,
-        IEnumerable<CompilerValueReference> inputs,
-        IEnumerable<CompilerValueReference> outputs,
-        IEnumerable<CompilerAttribute>? attributes = null,
-        CompilerSourceSpan? span = null)
-    {
-        var node = new OnnxNode(
-            nodeName,
-            OnnxName,
-            OnnxDomain,
-            string.Empty,
-            inputs.Select(static value => (IOnnxGraphEdge)new OnnxEdge(value.IsEmptyOptional ? string.Empty : value.Name)),
-            outputs.Select(static value => (IOnnxGraphEdge)new OnnxEdge(value.IsEmptyOptional ? string.Empty : value.Name)),
-            (attributes ?? Array.Empty<CompilerAttribute>())
-                .Select(attribute => OnnxCompilerBackend.CreateOnnxAttribute(attribute, [], null)));
-        return new CompilerOnnxStep(node, Descriptor, span, nodeName);
-    }
-
-    public override string PrintTorchSharp(CompilerOnnxStep operation) =>
-        throw Unsupported(operation.Span, $"TorchSharp emission for ONNX '{OnnxName}' is not implemented.");
-}
-
 internal sealed class QuantizeLinearOperator() : CompilerOperator<Onnxify.QuantizeLinear>(CompilerOperatorIdentity.Onnx("QuantizeLinear"))
 {
     public override CompilerOperationCapability Capability => CompilerOperationCapability.ImportOnly;
@@ -72,40 +42,38 @@ internal sealed class DequantizeLinearOperator() : CompilerOperator<Onnxify.Dequ
     }
 }
 
-internal sealed class LrnOperator() : GenericOnnxOperator("LRN")
+internal sealed class LrnOperator() : CompilerOperator<Onnxify.LRN>(CompilerOperatorIdentity.Onnx("LRN"))
 {
     public override CompilerOperationCapability Capability => CompilerOperationCapability.ImportOnly;
     public override IReadOnlyCollection<CompilerTorchSharpForm> TorchSharpForms { get; } = [];
     public override IReadOnlyList<string> AttributeNames { get; } = ["alpha", "beta", "bias", "size"];
 
-    public override string PrintTorchSharp(CompilerOnnxStep operation)
+    protected override string PrintTorchSharp(Onnxify.LRN node, CompilerSourceSpan? span)
     {
-        var node = operation.Node;
         var size = QuantizationCompilerHelpers.Attribute(node, "size", 5L);
         var alpha = QuantizationCompilerHelpers.Attribute(node, "alpha", 0.0001f);
         var beta = QuantizationCompilerHelpers.Attribute(node, "beta", 0.75f);
         var bias = QuantizationCompilerHelpers.Attribute(node, "bias", 1f);
-        return $"torch.nn.functional.local_response_norm({QuantizationCompilerHelpers.Name(operation, 0)}, {size}L, alpha: {QuantizationCompilerHelpers.Float(alpha)}, beta: {QuantizationCompilerHelpers.Float(beta)}, k: {QuantizationCompilerHelpers.Float(bias)})";
+        return $"torch.nn.functional.local_response_norm({QuantizationCompilerHelpers.Name(node, 0)}, {size}L, alpha: {QuantizationCompilerHelpers.Float(alpha)}, beta: {QuantizationCompilerHelpers.Float(beta)}, k: {QuantizationCompilerHelpers.Float(bias)})";
     }
 }
 
-internal sealed class MaxPoolOperator() : GenericOnnxOperator("MaxPool")
+internal sealed class MaxPoolOperator() : CompilerOperator<Onnxify.MaxPool>(CompilerOperatorIdentity.Onnx("MaxPool"))
 {
     public override CompilerOperationCapability Capability => CompilerOperationCapability.ImportOnly;
     public override IReadOnlyCollection<CompilerTorchSharpForm> TorchSharpForms { get; } = [];
     public override IReadOnlyList<string> AttributeNames { get; } = ["auto_pad", "ceil_mode", "dilations", "kernel_shape", "pads", "storage_order", "strides"];
 
-    public override string PrintTorchSharp(CompilerOnnxStep operation)
+    protected override string PrintTorchSharp(Onnxify.MaxPool node, CompilerSourceSpan? span)
     {
-        var node = operation.Node;
         var kernel = QuantizationCompilerHelpers.Vector(node, "kernel_shape", [1L, 1L]);
         var strides = QuantizationCompilerHelpers.Vector(node, "strides", kernel);
         var pads = QuantizationCompilerHelpers.Vector(node, "pads", [0L, 0L, 0L, 0L]);
         var dilation = QuantizationCompilerHelpers.Vector(node, "dilations", [1L, 1L]);
         if (pads.Length == 2) pads = [pads[0], pads[1], pads[0], pads[1]];
         if (pads.Length != 4)
-            throw Unsupported(operation.Span, "MaxPool requires two-dimensional pads in ONNX begin/end order.");
-        var input = QuantizationCompilerHelpers.Name(operation, 0);
+            throw Unsupported(span, "MaxPool requires two-dimensional pads in ONNX begin/end order.");
+        var input = QuantizationCompilerHelpers.Name(node, 0);
         var padding = new[] { pads[0], pads[1] };
         if (pads[0] != pads[2] || pads[1] != pads[3])
         {
@@ -116,25 +84,25 @@ internal sealed class MaxPoolOperator() : GenericOnnxOperator("MaxPool")
         }
         var ceil = QuantizationCompilerHelpers.Attribute(node, "ceil_mode", 0L) is long ceilMode && ceilMode != 0 ? "true" : "false";
         if (QuantizationCompilerHelpers.Attribute(node, "storage_order", 0L) is long storageOrder && storageOrder != 0)
-            throw Unsupported(operation.Span, "MaxPool storage_order values other than 0 are unsupported.");
+            throw Unsupported(span, "MaxPool storage_order values other than 0 are unsupported.");
         return $"torch.nn.functional.max_pool2d({input}, {QuantizationCompilerHelpers.Longs(kernel)}, {QuantizationCompilerHelpers.Longs(strides)}, {QuantizationCompilerHelpers.Longs(padding)}, {QuantizationCompilerHelpers.Longs(dilation)}, {ceil})";
     }
 }
 
-internal sealed class ConstantOperator() : GenericOnnxOperator("Constant")
+internal sealed class ConstantOperator() : CompilerOperator<Onnxify.Constant>(CompilerOperatorIdentity.Onnx("Constant"))
 {
     public override CompilerOperationCapability Capability => CompilerOperationCapability.ImportOnly;
     public override int MinimumInputCount => 0;
     public override int MaximumInputCount => 0;
     public override IReadOnlyCollection<CompilerTorchSharpForm> TorchSharpForms { get; } = [];
-    public override IReadOnlyList<string> AttributeNames { get; } = ["value", "value_float", "value_floats", "value_int", "value_ints", "value_string", "value_strings"];
+    public override IReadOnlyList<string> AttributeNames { get; } = ["sparse_value", "value", "value_float", "value_floats", "value_int", "value_ints", "value_string", "value_strings"];
 
-    public override string PrintTorchSharp(CompilerOnnxStep operation)
+    protected override string PrintTorchSharp(Onnxify.Constant node, CompilerSourceSpan? span)
     {
-        var tensor = operation.Node.Attributes.FirstOrDefault(attribute => attribute.Name == "value")?.GetValue() as OnnxTensor;
+        var tensor = node.Attributes.FirstOrDefault(attribute => attribute.Name == "value")?.GetValue() as OnnxTensor;
         if (tensor is null)
         {
-            throw Unsupported(operation.Span, "Constant TorchSharp emission currently requires a tensor-valued 'value' attribute.");
+            throw Unsupported(span, "Constant TorchSharp emission currently requires a tensor-valued 'value' attribute.");
         }
 
         var type = tensor.DataType;
@@ -148,7 +116,7 @@ internal sealed class ConstantOperator() : GenericOnnxOperator("Constant")
             : type == typeof(ushort) ? ("ushort", "UInt16")
             : type == typeof(uint) ? ("uint", "UInt32")
             : type == typeof(ulong) ? ("ulong", "UInt64")
-            : throw Unsupported(operation.Span, $"Constant dtype '{type.Name}' is unsupported.");
+            : throw Unsupported(span, $"Constant dtype '{type.Name}' is unsupported.");
         var values = string.Join(", ", tensor.Values.Select(value =>
             Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture)
             + (type == typeof(float) ? "f" : type == typeof(long) ? "L" : string.Empty)));

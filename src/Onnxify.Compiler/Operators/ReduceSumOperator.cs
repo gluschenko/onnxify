@@ -9,7 +9,7 @@ internal sealed class ReduceSumOperator : CompilerOperator
 
     public ReduceSumOperator() : base(CompilerOperatorIdentity.Onnx("ReduceSum")) { }
 
-    public override Type NodeType => typeof(OnnxNode);
+    public override Type NodeType => typeof(Onnxify.ReduceSum);
     public override IReadOnlyCollection<CompilerTorchSharpForm> TorchSharpForms { get; } =
         [CompilerTorchSharpForm.Call("torch.sum")];
     public override int MinimumInputCount => 1;
@@ -24,19 +24,29 @@ internal sealed class ReduceSumOperator : CompilerOperator
         IEnumerable<CompilerAttribute>? attributes = null,
         CompilerSourceSpan? span = null)
     {
-        var node = new OnnxNode(
-            name,
-            OnnxName,
-            OnnxDomain,
-            string.Empty,
-            inputs.Select(static value => (IOnnxGraphEdge)new OnnxEdge(value.IsEmptyOptional ? string.Empty : value.Name)),
-            outputs.Select(static value => (IOnnxGraphEdge)new OnnxEdge(value.IsEmptyOptional ? string.Empty : value.Name)),
-            (attributes ?? []).Select(attribute => OnnxCompilerBackend.CreateOnnxAttribute(attribute, [], null)));
+        var inputEdges = inputs
+            .Select(static value => (IOnnxGraphEdge?)(value.IsEmptyOptional ? null : new OnnxEdge(value.Name)))
+            .ToArray();
+        var outputEdges = outputs.Select(static value => (IOnnxGraphEdge?)new OnnxEdge(value.Name)).ToArray();
+        var onnxAttributes = (attributes ?? [])
+            .Select(attribute => OnnxCompilerBackend.CreateOnnxAttribute(attribute, [], null))
+            .ToArray();
+        var node = CompilerTypedNodeFactory.Create<Onnxify.ReduceSum>(name, inputEdges, outputEdges, onnxAttributes);
         return new CompilerOnnxStep(node, Descriptor, span, name);
     }
 
-    public override CompilerOnnxStep ScanOnnx(OnnxNode node, string name, CompilerSourceSpan? span) =>
-        new(node, Descriptor, span, name);
+    public override CompilerOnnxStep ScanOnnx(OnnxNode node, string name, CompilerSourceSpan? span)
+    {
+        if (node.GetType() == typeof(OnnxNode)
+            && node.Inputs.Count == 1
+            && node.Attributes.Any(static attribute => string.Equals(attribute.Name, "axes", StringComparison.Ordinal)))
+        {
+            // ReduceSum-13 moved axes from an attribute to an input; preserve the old form.
+            return new CompilerOnnxStep(node, Descriptor, span, name);
+        }
+
+        return base.ScanOnnx(node, name, span);
+    }
 
     public override string PrintTorchSharp(CompilerOnnxStep operation)
     {

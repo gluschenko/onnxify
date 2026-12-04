@@ -3,14 +3,13 @@ using Onnxify;
 namespace Onnxify.Compiler.Operators;
 
 [CompilerTorchOperator("aten::_to_copy")]
-[CompilerTorchOperator("aten::type_as")]
 internal sealed class CastOperator() : UnaryOperator<Onnxify.Cast>("Cast", "to_type", ["Tensor.to_type"])
 {
     public override IReadOnlyList<string> AttributeNames { get; } = ["round_mode", "saturate", "to"];
 
     public override string? ValidateOnnxNode(OnnxNode node, IReadOnlyDictionary<string, CompilerType> knownTypes)
     {
-        if (node is not Onnxify.Cast cast)
+        if (!TryGetTypedNode(node, out var cast))
         {
             return $"Cast requires the generated node type '{nameof(Onnxify.Cast)}'.";
         }
@@ -30,9 +29,27 @@ internal sealed class CastOperator() : UnaryOperator<Onnxify.Cast>("Cast", "to_t
             return $"ONNX Cast round_mode='{cast.RoundMode}' is unsupported because TorchSharp Tensor.to_type does not expose that rounding mode.";
         }
 
-        return cast.Saturate is null or 1
-            ? null
-            : $"ONNX Cast saturate='{cast.Saturate}' is unsupported; only the default saturating behavior is supported.";
+        if (cast.Saturate is not (null or 1))
+        {
+            return $"ONNX Cast saturate='{cast.Saturate}' is unsupported; only the default saturating behavior is supported.";
+        }
+
+        var outputElementType = cast.To switch
+        {
+            1 => CompilerElementType.Float32,
+            2 => CompilerElementType.UInt8,
+            3 => CompilerElementType.Int8,
+            5 => CompilerElementType.Int16,
+            6 => CompilerElementType.Int32,
+            7 => CompilerElementType.Int64,
+            9 => CompilerElementType.Boolean,
+            10 => CompilerElementType.Float16,
+            11 => CompilerElementType.Float64,
+            16 => CompilerElementType.BFloat16,
+            _ => (CompilerElementType?)null,
+        };
+
+        return ValidateOutputElementType(node, knownTypes, outputElementType);
     }
 
     private static bool IsTorchSharpTarget(long typeCode)
@@ -136,19 +153,5 @@ internal sealed class CastOperator() : UnaryOperator<Onnxify.Cast>("Cast", "to_t
         return $"{node.Inputs[0].Name}.to_type(torch.ScalarType.{typeName})";
     }
 
-    public override void PrintOnnx(OnnxGraph graph, CompilerOnnxStep operation)
-    {
-        // Imported models may use the legacy Cast schema (attribute `to`). Keep it generic so
-        // OnnxModel can preserve that schema when the source model's opset predates Cast-24.
-        var node = operation.Node;
-        graph.AddNode(new OnnxNode(
-            node.Name,
-            node.OpType,
-            node.Domain,
-            node.DocString,
-            node.Inputs,
-            node.Outputs,
-            node.Attributes));
-    }
 }
 
