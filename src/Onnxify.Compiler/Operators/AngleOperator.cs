@@ -42,6 +42,7 @@ internal sealed class AngleOperator() : TorchSharpCompositeOperator("Angle", "co
 
     public override void PrintOnnx(OnnxGraph graph, CompilerOnnxStep operation)
     {
+
         var zero = AddFloatInitializer(graph, operation, "zero", 0d);
         var pi = AddFloatInitializer(graph, operation, "pi", Math.PI);
         var negative = new OnnxEdge($"{operation.Name}__negative");

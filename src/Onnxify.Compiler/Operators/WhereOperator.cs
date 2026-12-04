@@ -7,6 +7,7 @@ namespace Onnxify.Compiler.Operators;
 [CompilerTorchOperator("aten::where.ScalarSelf")]
 [CompilerTorchOperator("aten::where.ScalarOther")]
 [CompilerTorchOperator("aten::masked_fill.Scalar")]
+[CompilerTorchOperator("aten::masked_fill.Tensor")]
 internal sealed class WhereOperator() : BroadcastOperator<Onnxify.Where>(CompilerOperatorIdentity.Onnx("Where"))
 {
     private static readonly IReadOnlyCollection<CompilerElementType> SUPPORTED_VALUE_TYPES =
@@ -113,6 +114,50 @@ internal sealed class WhereOperator() : BroadcastOperator<Onnxify.Where>(Compile
                 throw context.Unsupported(valueExpression, "Tensor.masked_fill value must be a tensor input or a compile-time scalar literal.");
             }
 
+            var selfInputType = context.Inputs.FirstOrDefault(input => string.Equals(input.Name, self.Name, StringComparison.Ordinal))?.Type;
+            var maskType = context.Inputs.FirstOrDefault(input => string.Equals(input.Name, mask.Name, StringComparison.Ordinal))?.Type;
+            var booleanValue = valueExpression is CompilerLiteralExpression
+                {
+                    Literal: CompilerBooleanLiteral
+                        or CompilerFloatingPointLiteral
+                        or CompilerSignedIntegerLiteral
+                        or CompilerUnsignedIntegerLiteral,
+                }
+                || valueExpression is CompilerReferenceExpression valueTensorReference
+                    && context.Inputs.Any(input => string.Equals(input.Name, valueTensorReference.Name, StringComparison.Ordinal)
+                        && input.Type is CompilerTensorType);
+            var spanSuffix = expression.Span?.Start ?? 0;
+            if (selfInputType is CompilerTensorType { ElementType: CompilerElementType.Boolean }
+                && maskType is CompilerTensorType { ElementType: CompilerElementType.Boolean }
+                && booleanValue)
+            {
+                if (valueExpression is CompilerReferenceExpression booleanTensorValue
+                    && context.Inputs.First(input => string.Equals(input.Name, booleanTensorValue.Name, StringComparison.Ordinal))
+                        .Type is CompilerTensorType { ElementType: not CompilerElementType.Boolean })
+                {
+                    var castValue = new CompilerValueReference($"__masked_fill_cast_value_{spanSuffix}");
+                    context.Builder.AddIntermediateValue(new CompilerValue(
+                        castValue.Name,
+                        new CompilerTensorType(CompilerElementType.Boolean, dimensions: null),
+                        expression.Span));
+                    context.Builder.AddOperation(new CastLikeOperator().CreateNode(
+                        $"masked_fill_cast_value_{spanSuffix}",
+                        [value, self],
+                        [castValue],
+                        span: expression.Span));
+                    value = castValue;
+                }
+
+                AddBooleanMaskedFill(
+                    context,
+                    mask,
+                    value,
+                    self,
+                    new CompilerValueReference(context.Outputs[0].Name),
+                    expression.Span);
+                return true;
+            }
+
             context.AddOperation(this, [mask, value, self], span: expression.Span);
             return true;
         }
@@ -159,6 +204,35 @@ internal sealed class WhereOperator() : BroadcastOperator<Onnxify.Where>(Compile
             elementType = default;
             return false;
         }
+    }
+
+    private static void AddBooleanMaskedFill(
+        TorchSharpOperatorScanContext context,
+        CompilerValueReference mask,
+        CompilerValueReference value,
+        CompilerValueReference input,
+        CompilerValueReference output,
+        CompilerSourceSpan? span)
+    {
+        var suffix = span?.Start ?? 0;
+        var maskedValue = new CompilerValueReference($"__masked_fill_value_{suffix}");
+        var notMask = new CompilerValueReference($"__masked_fill_not_mask_{suffix}");
+        var preservedValue = new CompilerValueReference($"__masked_fill_preserved_{suffix}");
+        var booleanType = new CompilerTensorType(CompilerElementType.Boolean, dimensions: null);
+
+        foreach (var intermediate in new[] { maskedValue, notMask, preservedValue })
+        {
+            context.Builder.AddIntermediateValue(new CompilerValue(intermediate.Name, booleanType, span));
+        }
+
+        context.Builder.AddOperation(new AndOperator().CreateNode(
+            $"masked_fill_and_value_{suffix}", [mask, value], [maskedValue], span: span));
+        context.Builder.AddOperation(new NotOperator().CreateNode(
+            $"masked_fill_not_mask_{suffix}", [mask], [notMask], span: span));
+        context.Builder.AddOperation(new AndOperator().CreateNode(
+            $"masked_fill_and_input_{suffix}", [notMask, input], [preservedValue], span: span));
+        context.Builder.AddOperation(new OrOperator().CreateNode(
+            $"masked_fill_or_{suffix}", [maskedValue, preservedValue], [output], span: span));
     }
 }
 

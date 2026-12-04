@@ -38,6 +38,7 @@ internal sealed class FracOperator() : TorchSharpCompositeOperator("Frac", "com.
 
     public override void PrintOnnx(OnnxGraph graph, CompilerOnnxStep operation)
     {
+
         var input = Input(operation);
         var absolute = new OnnxEdge($"{operation.Name}__abs");
         var floor = new OnnxEdge($"{operation.Name}__floor");

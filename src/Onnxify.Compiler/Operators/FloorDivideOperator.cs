@@ -3,6 +3,7 @@ using Onnxify;
 namespace Onnxify.Compiler.Operators;
 
 [CompilerTorchOperator("aten::floor_divide")]
+[CompilerTorchOperator("_operator::floordiv")]
 internal sealed class FloorDivideOperator() : TorchSharpCompositeOperator("FloorDivide", "com.onnxify.compiler", "torch.floor_divide")
 {
     protected override IReadOnlyCollection<CompilerElementType> SupportedTensorInputTypes =>
@@ -29,6 +30,7 @@ internal sealed class FloorDivideOperator() : TorchSharpCompositeOperator("Floor
 
     public override void PrintOnnx(OnnxGraph graph, CompilerOnnxStep operation)
     {
+
         throw Unsupported(operation.Span, "FloorDivide is import-only; TorchSharp export cannot specialize its lowering by runtime tensor dtype.");
     }
 

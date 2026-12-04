@@ -14,6 +14,7 @@ internal sealed class SwishOperator() : ActivationOperator<Onnxify.Swish>("Swish
 
     public override void PrintOnnx(OnnxGraph graph, CompilerOnnxStep operation)
     {
+
         if (operation.Inputs.Count != 1 || operation.Outputs.Count != 1)
         {
             throw new CompilerConversionException(CompilerDiagnosticCodes.Unsupported, "Swish requires exactly one input and one output.");

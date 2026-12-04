@@ -39,6 +39,7 @@ internal sealed class Log1pOperator() : TorchSharpCompositeOperator("Log1p", "co
 
     public override void PrintOnnx(OnnxGraph graph, CompilerOnnxStep operation)
     {
+
         var one = AddFloatInitializer(graph, operation, "one", 1f);
         var sum = new OnnxEdge($"{operation.Name}__sum");
         graph.AddNode(new Onnxify.Add(

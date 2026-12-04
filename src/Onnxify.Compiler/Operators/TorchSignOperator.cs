@@ -73,6 +73,7 @@ internal sealed class TorchSignOperator() : TorchSharpCompositeOperator(
 
     public override void PrintOnnx(OnnxGraph graph, CompilerOnnxStep operation)
     {
+
         var input = Input(operation);
         var isNaN = new OnnxEdge($"{operation.Name}__isnan");
         var sign = new OnnxEdge($"{operation.Name}__sign");
@@ -94,8 +95,5 @@ internal sealed class TorchSignOperator() : TorchSharpCompositeOperator(
         && node.Inputs.Count == 2
         && node.Outputs.Count == 1
         && string.Equals(node.Inputs[1].Name, inputName, StringComparison.Ordinal)
-        && node.Attributes.All(static attribute =>
-            string.Equals(attribute.Name, "saturate", StringComparison.Ordinal)
-            && attribute.GetValue() is long value
-            && value == 1);
+        && IsDefaultCastLikeNode(node);
 }

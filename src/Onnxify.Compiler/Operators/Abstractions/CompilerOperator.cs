@@ -88,6 +88,8 @@ internal abstract class CompilerOperator
         return PrintTorchSharp(operation);
     }
 
+    internal virtual CompilerOnnxStep PrepareOperationForTorchSharp(CompilerOnnxStep operation) => operation;
+
     public virtual void PrintOnnx(OnnxGraph graph, CompilerOnnxStep operation)
     {
         graph.AddNode(operation.Node);
@@ -126,6 +128,8 @@ internal abstract class CompilerOperator
     {
         return null;
     }
+
+    internal virtual OnnxNode GetNodeForAnalysis(OnnxNode node) => node;
 
     protected static string? ValidateBroadcast(
         OnnxNode node,
@@ -222,6 +226,60 @@ internal abstract class CompilerOperator
         return null;
     }
 
+    protected static string? ValidateOutputElementType(
+        OnnxNode node,
+        IReadOnlyDictionary<string, CompilerType> knownTypes,
+        CompilerElementType? expectedOutputType = null)
+    {
+        if (node.Inputs.Count == 0 || node.Outputs.Count == 0)
+        {
+            return null;
+        }
+
+        var expectedType = expectedOutputType;
+        if (expectedType is null
+            && knownTypes.TryGetValue(node.Inputs[0].Name, out var inputType)
+            && inputType is CompilerTensorType inputTensorType)
+        {
+            expectedType = inputTensorType.ElementType;
+        }
+
+        if (expectedType is null or CompilerElementType.Unknown)
+        {
+            return null;
+        }
+
+        foreach (var output in node.Outputs)
+        {
+            if (knownTypes.TryGetValue(output.Name, out var outputType)
+                && outputType is CompilerTensorType outputTensorType
+                && outputTensorType.ElementType != CompilerElementType.Unknown
+                && outputTensorType.ElementType != expectedType)
+            {
+                return expectedOutputType is { } explicitType
+                    ? $"ONNX {node.OpType} output element type must be '{explicitType}'."
+                    : $"ONNX {node.OpType} output element type must match its input type '{expectedType}'.";
+            }
+        }
+
+        return null;
+    }
+
+    protected static bool IsDefaultCastLikeNode(OnnxNode node)
+    {
+        return string.Equals(node.Domain, string.Empty, StringComparison.Ordinal)
+            && string.Equals(node.OpType, "CastLike", StringComparison.Ordinal)
+            && node.Inputs.Count == 2
+            && node.Outputs.Count == 1
+            && node.Attributes.All(static attribute =>
+                (string.Equals(attribute.Name, "saturate", StringComparison.Ordinal)
+                    && attribute.GetValue() is long saturate
+                    && saturate == 1)
+                || (string.Equals(attribute.Name, "round_mode", StringComparison.Ordinal)
+                    && attribute.GetValue() is string roundMode
+                    && string.Equals(roundMode, "up", StringComparison.Ordinal)));
+    }
+
     protected static string Float(float value)
     {
         return value.ToString("R", CultureInfo.InvariantCulture) + "f";
@@ -271,12 +329,48 @@ internal abstract class CompilerOperator<TNode>(CompilerOperatorIdentity identit
 
     public sealed override string PrintTorchSharp(CompilerOnnxStep operation)
     {
-        if (operation.Node is not TNode typedNode)
+        if (!TryGetTypedNode(operation.Node, out var typedNode))
         {
             throw Unsupported(operation.Span, $"Operator '{OnnxName}' requires generated node type '{typeof(TNode).Name}'.");
         }
 
         return PrintTorchSharp(typedNode, operation.Span);
+    }
+
+    internal override OnnxNode GetNodeForAnalysis(OnnxNode node)
+    {
+        return TryGetTypedNode(node, out var typedNode) ? typedNode : node;
+    }
+
+    internal override CompilerOnnxStep PrepareOperationForTorchSharp(CompilerOnnxStep operation)
+    {
+        return TryGetTypedNode(operation.Node, out var typedNode) && !ReferenceEquals(operation.Node, typedNode)
+            ? new CompilerOnnxStep(typedNode, operation.Descriptor, operation.Span, operation.Name)
+            : operation;
+    }
+
+    protected bool TryGetTypedNode(OnnxNode node, out TNode typedNode)
+    {
+        if (node is TNode existingTypedNode)
+        {
+            typedNode = existingTypedNode;
+            return true;
+        }
+
+        try
+        {
+            typedNode = CompilerTypedNodeFactory.Create<TNode>(
+                node.Name,
+                node.Inputs,
+                node.Outputs,
+                node.Attributes);
+            return true;
+        }
+        catch (Exception)
+        {
+            typedNode = null!;
+            return false;
+        }
     }
 
     protected abstract string PrintTorchSharp(TNode node, CompilerSourceSpan? span);
@@ -290,16 +384,28 @@ internal abstract class CompilerOperator<TNode>(CompilerOperatorIdentity identit
                 $"ONNX operator '{OnnxDomain}::{OnnxName}' requires generated node type '{typeof(TNode).Name}', but received '{node.GetType().Name}'.");
         }
 
+        if (node is TNode existingTypedNode)
+        {
+            return new CompilerOnnxStep(existingTypedNode, Descriptor, span, name);
+        }
+
         TNode typedNode;
         try
         {
             typedNode = CompilerTypedNodeFactory.Create<TNode>(name, node.Inputs, node.Outputs, node.Attributes);
         }
-        catch (Exception exception)
+        catch (Exception)
         {
-            throw new CompilerConversionException(
-                CompilerDiagnosticCodes.Unsupported,
-                $"ONNX operator '{OnnxDomain}::{OnnxName}' cannot be represented by generated node type '{typeof(TNode).Name}': {exception.Message}");
+            // Keep schema variants the generated projection cannot represent as raw ONNX.
+            // TorchSharp printing can still reject them later with an operator diagnostic.
+            return new CompilerOnnxStep(node, Descriptor, span, name);
+        }
+
+        if (!CompilerOnnxStep.HasSameWireForm(node, typedNode))
+        {
+            // Keep the wire-form node as the operation. A lossy typed projection must not be
+            // stored alongside it as a second source of truth.
+            return new CompilerOnnxStep(node, Descriptor, span, name);
         }
 
         return new CompilerOnnxStep(typedNode, Descriptor, span, name);

@@ -5,9 +5,7 @@ namespace Onnxify.Compiler.Operators;
 
 internal sealed class RoundDecimalsOperator : TorchSharpCompositeOperator
 {
-    public static RoundDecimalsOperator Instance { get; } = new();
-
-    private RoundDecimalsOperator() : base("RoundDecimals", "com.onnxify.compiler") { }
+    internal RoundDecimalsOperator() : base("RoundDecimals", "com.onnxify.compiler") { }
 
     public override CompilerOperationCapability Capability => CompilerOperationCapability.Bidirectional;
     public override IReadOnlyList<string> AttributeNames { get; } = ["decimals"];
@@ -209,10 +207,7 @@ internal sealed class RoundDecimalsOperator : TorchSharpCompositeOperator
             && node.Outputs.Count == 1
             && node.Inputs.All(static input => !string.IsNullOrWhiteSpace(input.Name))
             && node.Outputs.All(static output => !string.IsNullOrWhiteSpace(output.Name))
-            && node.Attributes.All(static attribute =>
-                string.Equals(attribute.Name, "saturate", StringComparison.Ordinal)
-                && attribute.GetValue() is long value
-                && value == 1);
+            && IsDefaultCastLikeNode(node);
     }
 
     private static bool TryReadScalarInteger(OnnxGraph graph, string name, out long value)
@@ -247,6 +242,7 @@ internal sealed class RoundDecimalsOperator : TorchSharpCompositeOperator
 
     public override void PrintOnnx(OnnxGraph graph, CompilerOnnxStep operation)
     {
+
         var decimals = GetDecimals(operation);
         var scaleValue = Math.Pow(10d, decimals);
         if (!IsScaleSupportedForInput(graph, operation, scaleValue))

@@ -4,6 +4,8 @@ using Onnxify.Compiler;
 namespace Onnxify.Compiler.Operators;
 
 [CompilerTorchOperator("aten::isinf")]
+[CompilerTorchOperator("aten::isposinf")]
+[CompilerTorchOperator("aten::isneginf")]
 internal sealed class IsInfOperator() : UnaryMethodOperator<Onnxify.IsInf>(
     "IsInf",
     "isinf",

@@ -125,13 +125,30 @@ public sealed class ActivationCompilerTests
 
     [Theory]
     [InlineData("Celu", "Int32")]
+    [InlineData("Celu", "Float16")]
+    [InlineData("Celu", "Float64")]
+    [InlineData("Elu", "Float16")]
     [InlineData("Elu", "Float64")]
+    [InlineData("Gelu", "Float16")]
     [InlineData("Gelu", "Float64")]
+    [InlineData("HardSigmoid", "Float16")]
+    [InlineData("HardSigmoid", "Float64")]
+    [InlineData("Mish", "Float16")]
+    [InlineData("Mish", "Float64")]
+    [InlineData("PRelu", "Float16")]
     [InlineData("LeakyRelu", "Float64")]
     [InlineData("PRelu", "Float64")]
     [InlineData("Sigmoid", "Float16")]
+    [InlineData("Selu", "Float16")]
+    [InlineData("Selu", "Float64")]
+    [InlineData("Softplus", "Float16")]
     [InlineData("Softplus", "Float64")]
+    [InlineData("Softsign", "Float16")]
+    [InlineData("Softsign", "Float64")]
+    [InlineData("Swish", "Float16")]
     [InlineData("Tanh", "Float16")]
+    [InlineData("ThresholdedRelu", "Float16")]
+    [InlineData("ThresholdedRelu", "Float64")]
     [InlineData("HardSwish", "Int32")]
     public void ActivationImportRejectsTypesOutsideCpuAndTorchLibIntersection(string opType, string elementTypeName)
     {
@@ -143,6 +160,41 @@ public sealed class ActivationCompilerTests
         Assert.Contains(result.Diagnostics, diagnostic =>
             diagnostic.Code == CompilerDiagnosticCodes.Unsupported
             && diagnostic.Message.Contains("intersection does not include this type", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ActivationRejectsMismatchedOutputElementType()
+    {
+        var imported = Compiler.CreateTreeFromOnnx(CreateModel("Relu", null, null, "Float32", "Int32"));
+
+        Assert.False(imported.IsSuccess);
+        Assert.Contains(imported.Diagnostics, diagnostic =>
+            diagnostic.Code == CompilerDiagnosticCodes.Unsupported
+            && diagnostic.Message.Contains("output element type must match its input type", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Relu6RejectsMismatchedOutputElementType()
+    {
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        var dimensions = new OnnxDimension[] { new OnnxDimension<long>(4) };
+        var input = model.Graph.AddInput("input", OnnxTensorType.Create<float>(dimensions));
+        var output = model.Graph.AddOutput("output", OnnxTensorType.Create<double>(dimensions));
+        model.Graph.AddNode(new OnnxNode(
+            "relu6",
+            "Relu6",
+            "com.onnxify.compiler",
+            string.Empty,
+            [new OnnxEdge(input.Name)],
+            [new OnnxEdge(output.Name)],
+            []));
+
+        var imported = Compiler.CreateTreeFromOnnx(model);
+
+        Assert.False(imported.IsSuccess);
+        Assert.Contains(imported.Diagnostics, diagnostic =>
+            diagnostic.Code == CompilerDiagnosticCodes.Unsupported
+            && diagnostic.Message.Contains("output element type", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -291,14 +343,14 @@ public sealed class ActivationCompilerTests
             X = new OnnxEdge(input.Name),
             Y = reluOutput,
         }));
-        model.Graph.AddNode(new OnnxNode(
-            "cast_six",
-            "CastLike",
-            string.Empty,
-            string.Empty,
-            [six, input],
-            [castSixOutput],
-            []));
+        model.Graph.AddNode(new Onnxify.CastLike("cast_six", new Onnxify.CastLikeInputOutputOptions
+        {
+            Input = six,
+            TargetType = input,
+            Output = castSixOutput,
+            Saturate = null,
+            RoundMode = null,
+        }));
         model.Graph.AddNode(new Onnxify.Min("min", new Onnxify.MinInputOutputOptions
         {
             Data0 = [new OnnxEdge(reluOutput.Name), new OnnxEdge(castSixOutput.Name)],
@@ -417,7 +469,12 @@ public sealed class ActivationCompilerTests
             && diagnostic.Message.Contains("unsupported", StringComparison.OrdinalIgnoreCase));
     }
 
-    private static OnnxModel CreateModel(string opType, object? firstAttribute, object? secondAttribute, string elementTypeName = "Float32")
+    private static OnnxModel CreateModel(
+        string opType,
+        object? firstAttribute,
+        object? secondAttribute,
+        string elementTypeName = "Float32",
+        string? outputElementTypeName = null)
     {
         var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
         var inputType = elementTypeName switch
@@ -430,12 +487,23 @@ public sealed class ActivationCompilerTests
             _ => throw new ArgumentOutOfRangeException(nameof(elementTypeName), elementTypeName, "Unsupported activation test fixture type."),
         };
         var input = model.Graph.AddInput("input", inputType);
-        var output = model.Graph.AddOutput("output", inputType);
+        var outputType = outputElementTypeName switch
+        {
+            null => inputType,
+            "Float16" => OnnxTensorType.Create<Half>([4]),
+            "Float32" => OnnxTensorType.Create<float>([4]),
+            "Float64" => OnnxTensorType.Create<double>([4]),
+            "Int32" => OnnxTensorType.Create<int>([4]),
+            "UInt8" => OnnxTensorType.Create<byte>([4]),
+            _ => throw new ArgumentOutOfRangeException(nameof(outputElementTypeName), outputElementTypeName, "Unsupported activation test output type."),
+        };
+        var output = model.Graph.AddOutput("output", outputType);
         var inputs = new List<IOnnxGraphEdge> { input };
         if (opType == "PRelu")
         {
             var slopeType = elementTypeName switch
             {
+                "Float16" => OnnxTensorType.Create<Half>([1]),
                 "Float32" => OnnxTensorType.Create<float>([1]),
                 "Float64" => OnnxTensorType.Create<double>([1]),
                 _ => throw new ArgumentOutOfRangeException(nameof(elementTypeName), elementTypeName, "Unsupported PRelu fixture type."),

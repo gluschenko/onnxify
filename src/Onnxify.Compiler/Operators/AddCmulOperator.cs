@@ -62,6 +62,7 @@ internal sealed class AddCmulOperator() : TorchSharpCompositeOperator("AddCmul",
 
     public override void PrintOnnx(OnnxGraph graph, CompilerOnnxStep operation)
     {
+
         var firstProduct = new OnnxEdge($"{operation.Name}__first_product");
         var scaled = new OnnxEdge($"{operation.Name}__scaled");
         var value = Input(operation, 3);

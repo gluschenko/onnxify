@@ -2,7 +2,8 @@ using Onnxify;
 
 namespace Onnxify.Compiler.Operators;
 
-[CompilerTorchOperator("aten::fmod")]
+[CompilerTorchOperator("aten::fmod.Tensor")]
+[CompilerTorchOperator("aten::fmod.Scalar")]
 internal sealed class FmodOperator() : TorchSharpCompositeOperator("Fmod", "com.onnxify.compiler", "torch.fmod", "Tensor.fmod")
 {
     private static readonly IReadOnlyCollection<CompilerElementType> SUPPORTED_FMOD_TYPES =
@@ -74,6 +75,7 @@ internal sealed class FmodOperator() : TorchSharpCompositeOperator("Fmod", "com.
 
     public override void PrintOnnx(OnnxGraph graph, CompilerOnnxStep operation)
     {
+
         if (operation.Node.Inputs.Count != 2 || operation.Node.Outputs.Count != 1)
         {
             throw Unsupported(operation.Span, "Fmod requires exactly two tensor inputs and one output.");

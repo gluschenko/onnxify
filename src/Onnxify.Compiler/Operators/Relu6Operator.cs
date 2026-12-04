@@ -23,12 +23,13 @@ internal sealed class Relu6Operator() : TorchSharpCompositeOperator(
 
     public override string? ValidateOnnxNode(OnnxNode node, IReadOnlyDictionary<string, CompilerType> knownTypes)
     {
-        return ValidateKnownElementTypes(
+        var inputTypeError = ValidateKnownElementTypes(
             node.OpType,
             node.Inputs.Select(static input => input.Name),
             knownTypes,
             SUPPORTED_INPUT_TYPES,
             "the ONNX Runtime CPU Relu and Min kernels support Float16/32/64, Int8, and Int32 for this mapping.");
+        return inputTypeError ?? ValidateOutputElementType(node, knownTypes);
     }
 
     public override bool TryScanOnnxSubgraph(
@@ -60,6 +61,7 @@ internal sealed class Relu6Operator() : TorchSharpCompositeOperator(
 
     public override void PrintOnnx(OnnxGraph graph, CompilerOnnxStep operation)
     {
+
         var input = Input(operation);
         var six = graph.AddTensor($"{operation.Name}__six", [], [6L]);
         var castSix = new OnnxEdge($"{operation.Name}__six_typed");
@@ -82,5 +84,6 @@ internal sealed class Relu6Operator() : TorchSharpCompositeOperator(
         string.Equals(node.Domain, string.Empty, StringComparison.Ordinal)
         && string.Equals(node.OpType, "CastLike", StringComparison.Ordinal)
         && node.Inputs.Count == 2
-        && node.Outputs.Count == 1;
+        && node.Outputs.Count == 1
+        && IsDefaultCastLikeNode(node);
 }

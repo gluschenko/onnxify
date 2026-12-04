@@ -85,6 +85,7 @@ internal sealed class LogAddExp2Operator() : TorchSharpCompositeOperator("LogAdd
 
     public override void PrintOnnx(OnnxGraph graph, CompilerOnnxStep operation)
     {
+
         var two = AddFloatInitializer(graph, operation, "two", 2f);
         var one = AddFloatInitializer(graph, operation, "one", 1f);
         var difference = new OnnxEdge($"{operation.Name}__difference");

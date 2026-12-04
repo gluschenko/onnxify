@@ -13,6 +13,31 @@ internal sealed class SqueezeOperator() : CompilerOperator<Onnxify.Squeeze>(Comp
 
     public override int MinimumInputCount => 1;
     public override int MaximumInputCount => 2;
+    public override IReadOnlyList<string> AttributeNames { get; } = ["axes"];
+
+    public override CompilerOnnxStep ScanOnnx(OnnxNode node, string name, CompilerSourceSpan? span)
+    {
+        if (node.GetType() == typeof(OnnxNode)
+            && node.Inputs.Count == 1
+            && node.Attributes.FirstOrDefault(static attribute => attribute.Name == "axes")?.GetValue() is long[])
+        {
+            return new CompilerOnnxStep(node, Descriptor, span, name);
+        }
+
+        return base.ScanOnnx(node, name, span);
+    }
+
+    internal override OnnxNode GetNodeForAnalysis(OnnxNode node)
+    {
+        return IsLegacyAttributeForm(node) ? node : base.GetNodeForAnalysis(node);
+    }
+
+    internal override CompilerOnnxStep PrepareOperationForTorchSharp(CompilerOnnxStep operation)
+    {
+        return IsLegacyAttributeForm(operation.Node)
+            ? operation
+            : base.PrepareOperationForTorchSharp(operation);
+    }
 
     protected override string PrintTorchSharp(Onnxify.Squeeze node, CompilerSourceSpan? span)
     {
@@ -21,7 +46,36 @@ internal sealed class SqueezeOperator() : CompilerOperator<Onnxify.Squeeze>(Comp
 
     public override string PrintTorchSharp(CompilerOnnxStep operation, CompilerTorchSharpPrintContext context)
     {
-        if (operation.Node is not Onnxify.Squeeze squeeze
+        if (operation.Node.GetType() == typeof(OnnxNode)
+            && operation.Node.Inputs.Count == 1
+            && operation.Node.Attributes.FirstOrDefault(static attribute => attribute.Name == "axes")?.GetValue() is long[] legacyAxes)
+        {
+            var inputName = operation.Node.Inputs[0].Name;
+            var input = CompilerCSharpNaming.Identifier(inputName);
+            var inputRank = context.TryGetValueType(inputName, out var inputType)
+                && inputType is CompilerTensorType { Dimensions: { } dimensions }
+                    ? dimensions.Count
+                    : (int?)null;
+            if (inputRank is null && legacyAxes.Any(static axis => axis < 0))
+            {
+                throw Unsupported(operation.Span, "Legacy Squeeze with negative axes requires a statically known input rank.");
+            }
+
+            var normalizedAxes = legacyAxes
+                .Select(axis => axis < 0 ? axis + inputRank!.Value : axis)
+                .ToArray();
+            if (normalizedAxes.Any(axis => axis < 0 || (inputRank is { } rank && axis >= rank))
+                || normalizedAxes.Distinct().Count() != normalizedAxes.Length)
+            {
+                throw Unsupported(operation.Span, "Legacy Squeeze axes must be unique and within the input rank.");
+            }
+
+            return normalizedAxes
+                .OrderByDescending(static axis => axis)
+                .Aggregate(input, static (current, axis) => $"{current}.squeeze({axis})");
+        }
+
+        if (!TryGetTypedNode(operation.Node, out var squeeze)
             || squeeze.Axes is null
             || !context.TryGetTensorInitializer(squeeze.Axes.Name, out var axes)
             || axes!.ElementType != CompilerElementType.Int64
@@ -36,7 +90,13 @@ internal sealed class SqueezeOperator() : CompilerOperator<Onnxify.Squeeze>(Comp
 
     public override string? ValidateOnnxNode(OnnxNode node, IReadOnlyDictionary<string, CompilerType> knownTypes)
     {
-        if (node is not Onnxify.Squeeze squeeze)
+        if (IsLegacyAttributeForm(node)
+            && node.Outputs.Count == 1)
+        {
+            return null;
+        }
+
+        if (!TryGetTypedNode(node, out var squeeze))
         {
             return $"Squeeze requires the generated node type '{nameof(Onnxify.Squeeze)}'.";
         }
@@ -53,6 +113,13 @@ internal sealed class SqueezeOperator() : CompilerOperator<Onnxify.Squeeze>(Comp
         }
 
         return null;
+    }
+
+    private static bool IsLegacyAttributeForm(OnnxNode node)
+    {
+        return node.GetType() == typeof(OnnxNode)
+            && node.Inputs.Count == 1
+            && node.Attributes.FirstOrDefault(static attribute => attribute.Name == "axes")?.GetValue() is long[];
     }
 
     public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)

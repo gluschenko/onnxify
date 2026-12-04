@@ -195,6 +195,7 @@ internal sealed class TorchSharpOperatorScanContext
             };
             return targetType switch
             {
+                CompilerElementType.Boolean => new CompilerBooleanLiteral(Convert.ToBoolean(value, CultureInfo.InvariantCulture)),
                 CompilerElementType.Float16 or CompilerElementType.BFloat16 or CompilerElementType.Float32 or CompilerElementType.Float64
                     => new CompilerFloatingPointLiteral(targetType, Convert.ToDouble(value, CultureInfo.InvariantCulture)),
                 CompilerElementType.Int8 or CompilerElementType.Int16 or CompilerElementType.Int32 or CompilerElementType.Int64

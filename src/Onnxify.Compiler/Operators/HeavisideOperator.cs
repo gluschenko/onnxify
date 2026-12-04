@@ -101,13 +101,11 @@ internal sealed class HeavisideOperator() : TorchSharpCompositeOperator("Heavisi
         && string.Equals(node.OpType, "CastLike", StringComparison.Ordinal)
         && node.Inputs.Count == 2
         && node.Outputs.Count == 1
-        && node.Attributes.All(static attribute =>
-            string.Equals(attribute.Name, "saturate", StringComparison.Ordinal)
-            && attribute.GetValue() is long value
-            && value == 1);
+        && IsDefaultCastLikeNode(node);
 
     public override void PrintOnnx(OnnxGraph graph, CompilerOnnxStep operation)
     {
+
         string Name(string suffix) => GetUniqueValueName(graph, $"{operation.Name}__{suffix}");
 
         var zeroSource = graph.AddTensor(Name("zero_source"), [], [0d]);

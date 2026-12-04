@@ -31,6 +31,7 @@ internal sealed class RsqrtOperator() : TorchSharpCompositeOperator("Rsqrt", "co
 
     public override void PrintOnnx(OnnxGraph graph, CompilerOnnxStep operation)
     {
+
         var squareRoot = new OnnxEdge($"{operation.Name}__sqrt");
         graph.AddNode(new Onnxify.Sqrt(
             $"{operation.Name}__sqrt_node",

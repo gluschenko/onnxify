@@ -67,6 +67,7 @@ internal sealed class SincOperator() : TorchSharpCompositeOperator("Sinc", "com.
 
     public override void PrintOnnx(OnnxGraph graph, CompilerOnnxStep operation)
     {
+
         var zero = AddFloatInitializer(graph, operation, "zero", 0d);
         var one = AddFloatInitializer(graph, operation, "one", 1d);
         var pi = AddFloatInitializer(graph, operation, "pi", Math.PI);
@@ -174,8 +175,7 @@ internal sealed class SincOperator() : TorchSharpCompositeOperator("Sinc", "com.
             && node.OpType == "CastLike"
             && node.Inputs.Count == 2
             && node.Outputs.Count == 1
-            && node.Attributes.All(static attribute =>
-                attribute.Name == "saturate" && attribute.GetValue() is long value && value == 1);
+            && IsDefaultCastLikeNode(node);
     }
 
     private static bool HasMulInputs(Onnxify.Mul node, string inputName, string scalarName)

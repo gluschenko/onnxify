@@ -15,6 +15,7 @@ internal sealed class HardSwishOperator() : ActivationOperator<Onnxify.HardSwish
 
     public override void PrintOnnx(OnnxGraph graph, CompilerOnnxStep operation)
     {
+
         var input = new OnnxEdge(operation.Node.Inputs[0].Name);
         var three = CastConstant("three", 3f);
         var zero = CastConstant("zero", 0f);

@@ -51,6 +51,22 @@ internal sealed class CompilerComputationTreeBuilder
         return _outputs.Any(x => string.Equals(x.Name, name, StringComparison.Ordinal));
     }
 
+    public string NextValueName(string prefix)
+    {
+        for (var index = 0; ; index++)
+        {
+            var candidate = $"{prefix}_{index}";
+            if (IsKnownReference(candidate)
+                || _operationNames.Contains(candidate)
+                || _operations.SelectMany(GetReferences).Any(reference => string.Equals(reference.Name, candidate, StringComparison.Ordinal)))
+            {
+                continue;
+            }
+
+            return candidate;
+        }
+    }
+
     public void AddIntermediateValue(CompilerValue value)
     {
         AddUniqueValue(_intermediateValues, value, "intermediate value");

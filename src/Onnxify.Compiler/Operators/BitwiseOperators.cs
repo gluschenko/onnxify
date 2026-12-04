@@ -2,6 +2,27 @@ using Onnxify;
 
 namespace Onnxify.Compiler.Operators;
 
+internal static class BitwiseTypeValidation
+{
+    public static string? ValidateMatchingOutputType(
+        OnnxNode node,
+        IReadOnlyDictionary<string, CompilerType> knownTypes)
+    {
+        if (node.Inputs.Count == 0
+            || node.Outputs.Count == 0
+            || !knownTypes.TryGetValue(node.Inputs[0].Name, out var inputType)
+            || inputType is not CompilerTensorType inputTensorType
+            || !knownTypes.TryGetValue(node.Outputs[0].Name, out var outputType)
+            || outputType is not CompilerTensorType outputTensorType
+            || inputTensorType.ElementType == outputTensorType.ElementType)
+        {
+            return null;
+        }
+
+        return $"ONNX {node.OpType} input and output element types must match.";
+    }
+}
+
 internal abstract class BitwiseBinaryOperator<TNode>(string name, string methodName)
     : BinaryOperator<TNode>(name, methodName, supportsBroadcast: true)
     where TNode : OnnxNode
@@ -34,22 +55,25 @@ internal abstract class BitwiseBinaryOperator<TNode>(string name, string methodN
     public override string? ValidateOnnxNode(OnnxNode node, IReadOnlyDictionary<string, CompilerType> knownTypes)
     {
         var broadcastError = ValidateBroadcast(node, knownTypes);
-        return broadcastError ?? ValidateKnownInputElementTypes(
+        var inputTypeError = broadcastError ?? ValidateKnownInputElementTypes(
             node,
             knownTypes,
             SUPPORTED_INPUT_TYPES,
             "TorchLib's integer bitwise converter and ONNX Runtime CPU kernels support Int8/16/32/64 and UInt8.");
+        return inputTypeError ?? BitwiseTypeValidation.ValidateMatchingOutputType(node, knownTypes);
     }
 }
 
 [CompilerTorchOperator("aten::bitwise_and.Tensor")]
 [CompilerTorchOperator("aten::bitwise_and.Scalar")]
 [CompilerTorchOperator("aten::bitwise_and.Scalar_Tensor")]
+[CompilerTorchOperator("_operator::and_")]
 internal sealed class BitwiseAndOperator() : BitwiseBinaryOperator<Onnxify.BitwiseAnd>("BitwiseAnd", "bitwise_and");
 
 [CompilerTorchOperator("aten::bitwise_or.Tensor")]
 [CompilerTorchOperator("aten::bitwise_or.Scalar")]
 [CompilerTorchOperator("aten::bitwise_or.Scalar_Tensor")]
+[CompilerTorchOperator("_operator::or_")]
 internal sealed class BitwiseOrOperator() : BitwiseBinaryOperator<Onnxify.BitwiseOr>("BitwiseOr", "bitwise_or");
 
 [CompilerTorchOperator("aten::bitwise_xor.Tensor")]
@@ -85,11 +109,12 @@ internal sealed class BitwiseNotOperator() : UnaryOperator<Onnxify.BitwiseNot>("
 
     public override string? ValidateOnnxNode(OnnxNode node, IReadOnlyDictionary<string, CompilerType> knownTypes)
     {
-        return ValidateKnownInputElementTypes(
+        var inputTypeError = ValidateKnownInputElementTypes(
             node,
             knownTypes,
             SUPPORTED_INPUT_TYPES,
             "TorchLib's integer bitwise converter and ONNX Runtime CPU kernels support Int8/16/32/64 and UInt8.");
+        return inputTypeError ?? BitwiseTypeValidation.ValidateMatchingOutputType(node, knownTypes);
     }
 }
 

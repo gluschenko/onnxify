@@ -71,6 +71,7 @@ internal sealed class ErfcOperator() : TorchSharpCompositeOperator("Erfc", "com.
 
     public override void PrintOnnx(OnnxGraph graph, CompilerOnnxStep operation)
     {
+
         var erf = new OnnxEdge($"{operation.Name}__erf");
         graph.AddNode(new Onnxify.Erf(
             $"{operation.Name}__erf_node",
@@ -90,8 +91,5 @@ internal sealed class ErfcOperator() : TorchSharpCompositeOperator("Erfc", "com.
         && string.Equals(node.OpType, "CastLike", StringComparison.Ordinal)
         && node.Inputs.Count == 2
         && node.Outputs.Count == 1
-        && node.Attributes.All(static attribute =>
-            string.Equals(attribute.Name, "saturate", StringComparison.Ordinal)
-            && attribute.GetValue() is long value
-            && value == 1);
+        && IsDefaultCastLikeNode(node);
 }

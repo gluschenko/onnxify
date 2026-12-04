@@ -54,6 +54,7 @@ internal abstract class BitwiseShiftCompositeOperator(string name, string method
 
     public override void PrintOnnx(OnnxGraph graph, CompilerOnnxStep operation)
     {
+
         throw Unsupported(operation.Span, $"{OnnxName} is import-only; its ONNXScript decomposition is width-specific.");
     }
 
@@ -158,6 +159,11 @@ internal abstract class BitwiseShiftCompositeOperator(string name, string method
     }
 }
 
+[CompilerTorchOperator("aten::bitwise_left_shift.Tensor")]
+[CompilerTorchOperator("aten::bitwise_left_shift.Tensor_Scalar")]
+[CompilerTorchOperator("aten::bitwise_left_shift.Scalar_Tensor")]
+[CompilerTorchOperator("aten::__lshift__.Scalar")]
+[CompilerTorchOperator("_operator::__lshift__")]
 internal sealed class BitwiseLeftShiftCompositeOperator()
     : BitwiseShiftCompositeOperator("BitwiseLeftShift", "bitwise_left_shift")
 {
@@ -197,6 +203,11 @@ internal sealed class BitwiseLeftShiftCompositeOperator()
     }
 }
 
+[CompilerTorchOperator("aten::bitwise_right_shift.Tensor")]
+[CompilerTorchOperator("aten::bitwise_right_shift.Tensor_Scalar")]
+[CompilerTorchOperator("aten::bitwise_right_shift.Scalar_Tensor")]
+[CompilerTorchOperator("aten::__rshift__.Scalar")]
+[CompilerTorchOperator("_operator::__rshift__")]
 internal sealed class BitwiseRightShiftCompositeOperator()
     : BitwiseShiftCompositeOperator("BitwiseRightShift", "bitwise_right_shift")
 {

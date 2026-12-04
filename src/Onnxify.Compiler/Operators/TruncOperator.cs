@@ -97,6 +97,7 @@ internal sealed class TruncOperator : CompilerOperator
 
     public override void PrintOnnx(OnnxGraph graph, CompilerOnnxStep operation)
     {
+
         if (operation.Node.Inputs.Count != 1 || operation.Node.Outputs.Count != 1)
         {
             throw new CompilerConversionException(

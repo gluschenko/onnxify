@@ -22,6 +22,7 @@ internal sealed class ReshapeOperator() : CompilerOperator<Onnxify.Reshape>(Comp
 
     public override void PrintOnnx(OnnxGraph graph, CompilerOnnxStep operation)
     {
+
         if (operation.Node is Onnxify.Reshape { Allowzero: not null })
         {
             graph.AddNode(operation.Node);
@@ -46,7 +47,7 @@ internal sealed class ReshapeOperator() : CompilerOperator<Onnxify.Reshape>(Comp
         CompilerOnnxStep operation,
         CompilerTorchSharpPrintContext context)
     {
-        if (operation.Node is not Onnxify.Reshape reshape)
+        if (!TryGetTypedNode(operation.Node, out var reshape))
         {
             throw Unsupported(operation.Span, "Reshape requires the generated ONNX Reshape node type.");
         }

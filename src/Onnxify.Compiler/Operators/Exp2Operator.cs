@@ -48,6 +48,7 @@ internal sealed class Exp2Operator() : TorchSharpCompositeOperator("Exp2", "com.
 
     public override void PrintOnnx(OnnxGraph graph, CompilerOnnxStep operation)
     {
+
         var basis = AddFloatInitializer(graph, operation, "basis", 2f);
         graph.AddNode(new Onnxify.Pow(
             operation.Name,

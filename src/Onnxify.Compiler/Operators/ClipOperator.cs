@@ -25,6 +25,7 @@ internal sealed class ClipOperator() : CompilerOperator<Onnxify.Clip>(CompilerOp
     public override int MinimumInputCount => 1;
     public override int MaximumInputCount => 3;
     protected override bool AllowsEmptyOptionalInputs => true;
+    public override IReadOnlyList<string> AttributeNames { get; } = ["min", "max"];
     public override IReadOnlyCollection<CompilerTorchSharpForm> TorchSharpForms { get; } =
     [
         CompilerTorchSharpForm.Call("torch.clamp"),
@@ -35,6 +36,30 @@ internal sealed class ClipOperator() : CompilerOperator<Onnxify.Clip>(CompilerOp
         CompilerTorchSharpForm.Call("Tensor.clamp_max"),
         CompilerTorchSharpForm.Call("torch.nn.functional.hardtanh"),
     ];
+
+    public override CompilerOnnxStep ScanOnnx(OnnxNode node, string name, CompilerSourceSpan? span)
+    {
+        if (IsLegacyAttributeFormClip(node))
+        {
+            // Clip-11 moved the bounds from attributes to inputs. Keep the legacy form raw so
+            // validation and TorchSharp printing see the original bounds instead of a lossy projection.
+            return new CompilerOnnxStep(node, Descriptor, span, name);
+        }
+
+        return base.ScanOnnx(node, name, span);
+    }
+
+    internal override OnnxNode GetNodeForAnalysis(OnnxNode node)
+    {
+        return IsLegacyAttributeFormClip(node) ? node : base.GetNodeForAnalysis(node);
+    }
+
+    internal override CompilerOnnxStep PrepareOperationForTorchSharp(CompilerOnnxStep operation)
+    {
+        return IsLegacyAttributeFormClip(operation.Node)
+            ? operation
+            : base.PrepareOperationForTorchSharp(operation);
+    }
 
     public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
     {
@@ -319,7 +344,15 @@ internal sealed class ClipOperator() : CompilerOperator<Onnxify.Clip>(CompilerOp
         CompilerOnnxStep operation,
         CompilerTorchSharpPrintContext context)
     {
-        if (operation.Node is not Onnxify.Clip clip)
+        var originalNode = operation.Node;
+        if (IsLegacyAttributeFormClip(originalNode))
+        {
+            var legacyMinimum = originalNode.Attributes.FirstOrDefault(static attribute => attribute.Name == "min")?.GetValue();
+            var legacyMaximum = originalNode.Attributes.FirstOrDefault(static attribute => attribute.Name == "max")?.GetValue();
+            return $"{CompilerCSharpNaming.Identifier(originalNode.Inputs[0].Name)}.clamp({PrintLegacyBound(legacyMinimum)}, {PrintLegacyBound(legacyMaximum)})";
+        }
+
+        if (!TryGetTypedNode(operation.Node, out var clip))
         {
             throw Unsupported(operation.Span, $"Clip requires generated node type '{nameof(Onnxify.Clip)}'.");
         }
@@ -355,7 +388,20 @@ internal sealed class ClipOperator() : CompilerOperator<Onnxify.Clip>(CompilerOp
         OnnxNode node,
         IReadOnlyDictionary<string, CompilerType> knownTypes)
     {
-        if (node is not Onnxify.Clip clip)
+        if (IsLegacyAttributeFormClip(node)
+            && node.Inputs.Count == 1
+            && node.Outputs.Count == 1
+            && node.Attributes.All(static attribute => attribute.GetValue() is float))
+        {
+            var inputTypeError = ValidateKnownInputElementTypes(
+                node,
+                knownTypes,
+                SUPPORTED_CLIP_TYPES,
+                "Compiler Clip does not support this input element type in the ONNX Runtime CPU and TorchLib intersection.");
+            return inputTypeError ?? ValidateOutputElementType(node, knownTypes);
+        }
+
+        if (!TryGetTypedNode(node, out var clip))
         {
             return $"Clip requires the generated node type '{nameof(Onnxify.Clip)}'.";
         }
@@ -424,6 +470,41 @@ internal sealed class ClipOperator() : CompilerOperator<Onnxify.Clip>(CompilerOp
         }
 
         return null;
+    }
+
+    private static bool IsLegacyAttributeFormClip(OnnxNode node)
+    {
+        return node.GetType() == typeof(OnnxNode)
+            && node.OpType == "Clip"
+            && node.Inputs.Count == 1
+            && node.Attributes.Count > 0
+            && node.Attributes.All(static attribute => attribute.Name is "min" or "max");
+    }
+
+    private static string PrintLegacyBound(object? value)
+    {
+        if (value is null)
+        {
+            return "null";
+        }
+
+        var bound = (float)value;
+        if (float.IsNaN(bound))
+        {
+            return "float.NaN";
+        }
+
+        if (float.IsPositiveInfinity(bound))
+        {
+            return "float.PositiveInfinity";
+        }
+
+        if (float.IsNegativeInfinity(bound))
+        {
+            return "float.NegativeInfinity";
+        }
+
+        return bound.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "f";
     }
 
     private static bool TryFormatScalar(CompilerLiteral literal, out string formatted)

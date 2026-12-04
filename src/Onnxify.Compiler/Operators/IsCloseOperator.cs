@@ -151,13 +151,11 @@ internal sealed class IsCloseOperator() : TorchSharpCompositeOperator("IsClose",
         && string.Equals(node.OpType, "CastLike", StringComparison.Ordinal)
         && node.Inputs.Count == 2
         && node.Outputs.Count == 1
-        && node.Attributes.All(static attribute =>
-            string.Equals(attribute.Name, "saturate", StringComparison.Ordinal)
-            && attribute.GetValue() is long value
-            && value == 1);
+        && IsDefaultCastLikeNode(node);
 
     public override void PrintOnnx(OnnxGraph graph, CompilerOnnxStep operation)
     {
+
         var relativeSource = graph.AddTensor(GetUniqueValueName(graph, $"{operation.Name}__rtol_source"), [], [RelativeTolerance]);
         var absoluteSource = graph.AddTensor(GetUniqueValueName(graph, $"{operation.Name}__atol_source"), [], [AbsoluteTolerance]);
         var relativeTolerance = new OnnxEdge(GetUniqueValueName(graph, $"{operation.Name}__rtol"));

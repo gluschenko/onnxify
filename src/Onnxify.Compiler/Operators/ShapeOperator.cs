@@ -13,6 +13,7 @@ internal sealed class ShapeOperator() : CompilerOperator<Onnxify.Shape>(Compiler
 
     public override void PrintOnnx(OnnxGraph graph, CompilerOnnxStep operation)
     {
+
         if (operation.Node is Onnxify.Shape { Start: not null } or Onnxify.Shape { End: not null })
         {
             graph.AddNode(operation.Node);

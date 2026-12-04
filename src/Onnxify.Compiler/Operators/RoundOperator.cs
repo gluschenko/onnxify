@@ -75,7 +75,7 @@ internal sealed class RoundOperator() : UnaryMethodOperator<Onnxify.Round>(
         }
 
         context.AddOperation(
-            RoundDecimalsOperator.Instance,
+            new RoundDecimalsOperator(),
             [inputReference],
             [new CompilerAttribute("decimals", new CompilerSignedIntegerLiteral(CompilerElementType.Int64, decimals))],
             expression.Span);

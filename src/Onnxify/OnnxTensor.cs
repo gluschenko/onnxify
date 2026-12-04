@@ -163,6 +163,10 @@ public class OnnxTensor<T> : OnnxTensor
 
         var data = Value.ToArray();
         newTensor.SetValue(data, Shape);
+        // SetValue also infers DataType from the payload representation. Restore the
+        // declared CLR type afterward so unsigned 32/64-bit tensors are not emitted
+        // with a signed type when their raw bytes are otherwise identical.
+        newTensor.DataType = (int)OnnxHelper.GetDataType(DataType);
 
         return newTensor;
     }

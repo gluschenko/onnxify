@@ -2555,7 +2555,8 @@ internal sealed class CSharpSourcePrinter
                 }
 
                 var printContext = new CompilerTorchSharpPrintContext(_tree);
-                var expression = mapping.PrintTorchSharp(mappedOperation, printContext);
+                var printableOperation = mapping.PrepareOperationForTorchSharp(mappedOperation);
+                var expression = mapping.PrintTorchSharp(printableOperation, printContext);
                 if (mappedOperation.Outputs.Count == 1)
                 {
                     Line($"var {CompilerCSharpNaming.Identifier(mappedOperation.Outputs[0].Name)} = {expression};");

@@ -307,7 +307,8 @@ public sealed class CompilerOnnxStep : CompilerComputationStep
             && CompilerStructural.SequenceEqual(Outputs, operation.Outputs)
             && Node.Attributes.Select(static attribute => attribute.Name).SequenceEqual(
                 operation.Node.Attributes.Select(static attribute => attribute.Name),
-                StringComparer.Ordinal);
+                StringComparer.Ordinal)
+            && HasSameWireForm(Node, operation.Node);
     }
 
     protected override int GetHashCodeCore()
@@ -328,6 +329,38 @@ public sealed class CompilerOnnxStep : CompilerComputationStep
         return string.IsNullOrEmpty(edge.Name)
             ? new CompilerValueReference(string.Empty, isEmptyOptional: true)
             : new CompilerValueReference(edge.Name);
+    }
+
+    internal static bool HasSameWireForm(OnnxNode? left, OnnxNode? right)
+    {
+        if (left is null || right is null)
+        {
+            return left is null && right is null;
+        }
+
+        if (!string.Equals(left.Name, right.Name, StringComparison.Ordinal)
+            || !string.Equals(left.OpType, right.OpType, StringComparison.Ordinal)
+            || !string.Equals(left.Domain, right.Domain, StringComparison.Ordinal)
+            || !string.Equals(left.DocString, right.DocString, StringComparison.Ordinal)
+            || !left.Inputs.Select(static edge => edge.Name).SequenceEqual(right.Inputs.Select(static edge => edge.Name), StringComparer.Ordinal)
+            || !left.Outputs.Select(static edge => edge.Name).SequenceEqual(right.Outputs.Select(static edge => edge.Name), StringComparer.Ordinal)
+            || left.Attributes.Count != right.Attributes.Count)
+        {
+            return false;
+        }
+
+        for (var index = 0; index < left.Attributes.Count; index++)
+        {
+            if (!string.Equals(left.Attributes[index].Name, right.Attributes[index].Name, StringComparison.Ordinal)
+                || !System.Collections.StructuralComparisons.StructuralEqualityComparer.Equals(
+                    left.Attributes[index].GetValue(),
+                    right.Attributes[index].GetValue()))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 }
 

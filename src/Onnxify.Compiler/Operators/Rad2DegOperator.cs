@@ -61,13 +61,11 @@ internal sealed class Rad2DegOperator() : TorchSharpCompositeOperator("Rad2Deg",
         && string.Equals(node.OpType, "CastLike", StringComparison.Ordinal)
         && node.Inputs.Count == 2
         && node.Outputs.Count == 1
-        && node.Attributes.All(static attribute =>
-            string.Equals(attribute.Name, "saturate", StringComparison.Ordinal)
-            && attribute.GetValue() is long value
-            && value == 1);
+        && IsDefaultCastLikeNode(node);
 
     public override void PrintOnnx(OnnxGraph graph, CompilerOnnxStep operation)
     {
+
         var scale = AddFloatInitializer(graph, operation, "scale", 180d / Math.PI);
         graph.AddNode(new Onnxify.Mul(
             operation.Name,

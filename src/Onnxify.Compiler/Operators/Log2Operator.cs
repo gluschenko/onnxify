@@ -44,6 +44,7 @@ internal sealed class Log2Operator() : TorchSharpCompositeOperator("Log2", "com.
 
     public override void PrintOnnx(OnnxGraph graph, CompilerOnnxStep operation)
     {
+
         var two = AddFloatInitializer(graph, operation, "two", 2f);
         var denominator = new OnnxEdge($"{operation.Name}__log_two");
         var numerator = new OnnxEdge($"{operation.Name}__log_input");

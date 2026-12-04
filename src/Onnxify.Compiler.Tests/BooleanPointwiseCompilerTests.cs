@@ -497,7 +497,7 @@ public sealed class BooleanPointwiseCompilerTests
         T[] inputValues)
         where T : unmanaged
     {
-        var model = CreateTypedUnaryModel(opType, elementType.ToString());
+        var model = CreateTypedUnaryModel(opType, elementType.ToString(), inputValues.Length);
         var imported = Compiler.CreateTreeFromOnnx(model);
         Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
         var generated = Compiler.GenerateSourceCode(imported.Value!);
@@ -655,6 +655,9 @@ public sealed class BooleanPointwiseCompilerTests
     [InlineData("Sqrt", "Float16")]
     [InlineData("Round", "Int32")]
     [InlineData("Sign", "Boolean")]
+    [InlineData("Sign", "UInt16")]
+    [InlineData("Sign", "UInt32")]
+    [InlineData("Sign", "UInt64")]
     [InlineData("Relu", "UInt8")]
     [InlineData("Sigmoid", "Int32")]
     [InlineData("Tanh", "Int32")]
@@ -772,7 +775,23 @@ public sealed class BooleanPointwiseCompilerTests
     public void SignFloat16MappingMatchesGeneratedTorchSharpAndOnnxRuntime()
     {
         AssertUnaryPointwiseRuntime("Sign", CompilerElementType.Float16, global::TorchSharp.torch.ScalarType.Float16,
-            new Half[] { (Half)(-4f), (Half)0f, (Half)7f, (Half)(-2f) });
+            new Half[] { (Half)float.NegativeInfinity, (Half)(-4f), (Half)(-0f), (Half)0f, (Half)7f, (Half)float.PositiveInfinity, (Half)float.NaN });
+    }
+
+    [Theory]
+    [InlineData("Abs", "Int32", "Float32")]
+    [InlineData("Sign", "Float64", "Float32")]
+    [InlineData("IsNaN", "Float32", "Int32")]
+    public void UnaryMethodOperatorsRejectMismatchedOutputTypes(string opType, string inputTypeName, string outputTypeName)
+    {
+        var model = CreateTypedUnaryModel(opType, inputTypeName, length: 2, outputElementTypeName: outputTypeName);
+
+        var imported = Compiler.CreateTreeFromOnnx(model);
+
+        Assert.False(imported.IsSuccess);
+        Assert.Contains(imported.Diagnostics, diagnostic =>
+            diagnostic.Code == CompilerDiagnosticCodes.Unsupported
+            && diagnostic.Message.Contains("output element type", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -798,6 +817,88 @@ public sealed class BooleanPointwiseCompilerTests
 
         Assert.Equal(expected, ExecuteGeneratedTypedUnary(generated, inputValues, global::TorchSharp.torch.ScalarType.Float16));
         Assert.Equal(expected, ExecuteOnnxTypedUnary(emitted.Value!, inputValues));
+    }
+
+    [Fact]
+    public void SignBFloat16MappingMatchesGeneratedTorchSharpAndOnnxRuntime()
+    {
+        var inputValues = new[] { float.NegativeInfinity, -4f, -0f, 0f, 7f, float.PositiveInfinity, float.NaN };
+        var model = CreateBFloat16SignModel(inputValues.Length);
+
+        var imported = Compiler.CreateTreeFromOnnx(model);
+        Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
+        Assert.Equal(["Sign", "Cast"], imported.Value!.Operations
+            .OfType<CompilerOnnxStep>()
+            .Select(static operation => operation.Descriptor.Name));
+        var generated = Compiler.GenerateSourceCode(imported.Value);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        var emitted = Compiler.GenerateOnnx(imported.Value);
+        Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+
+        using var eagerInput = global::TorchSharp.torch.tensor(inputValues, [inputValues.Length], dtype: global::TorchSharp.torch.ScalarType.BFloat16);
+        using var eagerOutput = eagerInput.sign().to_type(global::TorchSharp.torch.ScalarType.Float32);
+        var expected = eagerOutput.data<float>().ToArray();
+        AssertSpecialSignFloatResultsEqual(expected, ExecuteGeneratedFloat32Unary(generated, inputValues, global::TorchSharp.torch.ScalarType.BFloat16));
+        AssertSpecialSignFloatResultsEqual(expected, ExecuteOnnxBFloat16Sign(emitted.Value!, inputValues));
+    }
+
+    private static OnnxModel CreateBFloat16SignModel(int length)
+    {
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        var dimensions = new OnnxDimension[] { new OnnxDimension<long>(length) };
+        var input = model.Graph.AddInput("input", OnnxTensorType.Create<Onnxify.Data.Numerics.BFloat16>(dimensions));
+        var sign = model.Graph.AddValue("sign", OnnxTensorType.Create<Onnxify.Data.Numerics.BFloat16>(dimensions));
+        var output = model.Graph.AddOutput("output", OnnxTensorType.Create<float>(dimensions));
+        model.Graph.AddNode(new Onnxify.Sign("sign", new Onnxify.SignInputOutputOptions
+        {
+            Input = new OnnxEdge(input.Name),
+            Output = new OnnxEdge(sign.Name),
+        }));
+        model.Graph.AddNode(new Onnxify.Cast("cast", new Onnxify.CastInputOutputOptions
+        {
+            Input = new OnnxEdge(sign.Name),
+            Output = new OnnxEdge(output.Name),
+            RoundMode = null,
+            Saturate = null,
+            To = 1,
+        }));
+        return model;
+    }
+
+    private static float[] ExecuteOnnxBFloat16Sign(OnnxModel model, float[] inputValues)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"onnxify-sign-bfloat16-{Guid.NewGuid():N}.onnx");
+        try
+        {
+            model.Save(path, overwrite: true);
+            using var session = new InferenceSession(path);
+            var rawInput = inputValues
+                .Select(static value => new Onnxify.Data.Numerics.BFloat16(value).Value)
+                .ToArray();
+            var pin = System.Runtime.InteropServices.GCHandle.Alloc(rawInput, System.Runtime.InteropServices.GCHandleType.Pinned);
+            try
+            {
+                using var input = OrtValue.CreateTensorValueWithData(
+                    OrtMemoryInfo.DefaultInstance,
+                    TensorElementType.BFloat16,
+                    [rawInput.Length],
+                    pin.AddrOfPinnedObject(),
+                    rawInput.Length * sizeof(ushort));
+                using var outputs = session.Run(new RunOptions(), ["input"], [input], ["output"]);
+                return outputs.Single().GetTensorDataAsSpan<float>().ToArray();
+            }
+            finally
+            {
+                pin.Free();
+            }
+        }
+        finally
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
     }
 
     [Theory]
@@ -1562,6 +1663,44 @@ public sealed class BooleanPointwiseCompilerTests
             expected);
     }
 
+    [Theory]
+    [InlineData("IsNaN")]
+    [InlineData("IsInf")]
+    public void Float64ClassificationMappingsMatchOnnxRuntimeAndTorchSharp(string opType)
+    {
+        // ONNX Runtime cases: third_party/onnxruntime/onnxruntime/test/providers/cpu/tensor/isnan_test.cc (IsNaNDouble9) and isinf_test.cc (Float64 cases).
+        var inputValues = new[] { double.NegativeInfinity, 0d, double.PositiveInfinity, double.NaN };
+        var expected = opType == "IsNaN"
+            ? new[] { false, false, false, true }
+            : new[] { true, false, true, false };
+        var model = CreateTypedUnaryModel(opType, "Float64");
+
+        var imported = Compiler.CreateTreeFromOnnx(model);
+        Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
+        var importedStep = Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations));
+        Assert.Equal(opType, importedStep.Descriptor.Name);
+        Assert.Equal(CompilerOperationCapability.Bidirectional, importedStep.Descriptor.Capability);
+        var generated = Compiler.GenerateSourceCode(imported.Value);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        Assert.Equal(expected, ExecuteGeneratedUnaryModule(generated, inputValues));
+        Assert.Equal(expected, ExecuteOnnxUnary(model, inputValues));
+
+        var sourceCall = opType == "IsNaN" ? "torch.isnan(input)" : "torch.isinf(input)";
+        var scanned = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(
+            $"public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) {{ return {sourceCall}; }}"));
+        Assert.True(scanned.IsSuccess, FormatDiagnostics(scanned.Diagnostics));
+        Assert.Equal(importedStep.Descriptor, Assert.IsType<CompilerOnnxStep>(Assert.Single(scanned.Value!.Operations)).Descriptor);
+        var emitted = Compiler.GenerateOnnx(scanned.Value);
+        Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+        Assert.Equal(opType, Assert.Single(emitted.Value!.Graph.Nodes).OpType);
+
+        using var eagerInput = global::TorchSharp.torch.tensor(inputValues, [inputValues.Length], dtype: global::TorchSharp.torch.ScalarType.Float64);
+        using var eagerOutput = opType == "IsNaN"
+            ? global::TorchSharp.torch.isnan(eagerInput)
+            : global::TorchSharp.torch.isinf(eagerInput);
+        Assert.Equal(expected, eagerOutput.data<bool>().ToArray());
+    }
+
     [Fact]
     public void IsFiniteCompositeMappingIsBidirectionalAndMatchesOnnxRuntime()
     {
@@ -1818,6 +1957,51 @@ public sealed class BooleanPointwiseCompilerTests
         Assert.Contains(result.Diagnostics, diagnostic =>
             diagnostic.Code == CompilerDiagnosticCodes.Unsupported
             && diagnostic.Message.Contains("Float32/Float64", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("IsFinite", "Float32", "Int32")]
+    [InlineData("IsClose", "Float32", "Int32")]
+    [InlineData("Heaviside", "Float32", "Boolean")]
+    [InlineData("XLogY", "Float32", "Boolean")]
+    [InlineData("Logit", "Float32", "Boolean")]
+    public void FloatingPointCompositesRejectMismatchedOutputElementTypes(
+        string operationName,
+        string inputTypeName,
+        string outputTypeName)
+    {
+        static OnnxTensorType TensorType(string elementTypeName, OnnxDimension[] dimensions) => elementTypeName switch
+        {
+            "Boolean" => OnnxTensorType.Create<bool>(dimensions),
+            "Float32" => OnnxTensorType.Create<float>(dimensions),
+            "Int32" => OnnxTensorType.Create<int>(dimensions),
+            _ => throw new ArgumentOutOfRangeException(nameof(elementTypeName), elementTypeName, null),
+        };
+
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        var shape = new OnnxDimension[] { new OnnxDimension<long>(2) };
+        var inputType = TensorType(inputTypeName, shape);
+        var outputType = TensorType(outputTypeName, shape);
+        var inputCount = operationName is "IsFinite" or "Logit" ? 1 : 2;
+        var inputs = Enumerable.Range(0, inputCount)
+            .Select(index => model.Graph.AddInput($"input{index}", inputType))
+            .ToArray();
+        var output = model.Graph.AddOutput("output", outputType);
+        model.Graph.AddNode(new OnnxNode(
+            $"mismatched_{operationName.ToLowerInvariant()}_output",
+            operationName,
+            "com.onnxify.compiler",
+            string.Empty,
+            inputs.Select(static input => (IOnnxGraphEdge)new OnnxEdge(input.Name)),
+            [new OnnxEdge(output.Name)],
+            []));
+
+        var result = Compiler.CreateTreeFromOnnx(model);
+
+        Assert.False(result.IsSuccess);
+        Assert.Contains(result.Diagnostics, diagnostic =>
+            diagnostic.Code == CompilerDiagnosticCodes.Unsupported
+            && diagnostic.Message.Contains("output element type", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -2108,7 +2292,11 @@ public sealed class BooleanPointwiseCompilerTests
         return model;
     }
 
-    private static OnnxModel CreateTypedUnaryModel(string opType, string elementTypeName)
+    private static OnnxModel CreateTypedUnaryModel(
+        string opType,
+        string elementTypeName,
+        int length = 4,
+        string? outputElementTypeName = null)
     {
         static OnnxTensorType TensorType(string elementTypeName, OnnxDimension[] dimensions) => elementTypeName switch
         {
@@ -2129,10 +2317,14 @@ public sealed class BooleanPointwiseCompilerTests
         };
 
         var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
-        var dimensions = new OnnxDimension[] { new OnnxDimension<long>(4) };
+        var dimensions = new OnnxDimension[] { new OnnxDimension<long>(length) };
         var inputType = TensorType(elementTypeName, dimensions);
         var input = model.Graph.AddInput("input", inputType);
-        var outputType = opType is "IsNaN" or "IsInf" ? OnnxTensorType.Create<bool>(dimensions) : inputType;
+        var outputType = outputElementTypeName is not null
+            ? TensorType(outputElementTypeName, dimensions)
+            : opType is "IsNaN" or "IsInf"
+                ? OnnxTensorType.Create<bool>(dimensions)
+                : inputType;
         var output = model.Graph.AddOutput("output", outputType);
         var inputEdge = new OnnxEdge(input.Name);
         var outputEdge = new OnnxEdge(output.Name);
@@ -2483,6 +2675,28 @@ public sealed class BooleanPointwiseCompilerTests
         using var input = global::TorchSharp.torch.tensor(inputValues, [inputValues.Length], dtype: global::TorchSharp.torch.ScalarType.Float64);
         using var output = (global::TorchSharp.torch.Tensor)moduleType.GetMethod("forward")!.Invoke(module, [input])!;
         return output.data<double>().ToArray();
+    }
+
+    private static float[] ExecuteGeneratedFloat32Unary(
+        CompilerResult<IFile[]> generated,
+        float[] inputValues,
+        global::TorchSharp.torch.ScalarType inputType)
+    {
+        var compilation = CSharpCompilation.Create(
+            $"Onnxify.Float32Unary{Guid.NewGuid():N}",
+            [CSharpSyntaxTree.ParseText(generated.SourceCode())],
+            CompilationReferences(),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var assemblyBytes = new MemoryStream();
+        var emit = compilation.Emit(assemblyBytes);
+        Assert.True(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics.Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)));
+        assemblyBytes.Position = 0;
+        var assembly = AssemblyLoadContext.Default.LoadFromStream(assemblyBytes);
+        var moduleType = assembly.GetTypes().Single(static type => type.Name.Contains("TorchModule", StringComparison.Ordinal));
+        using var module = GeneratedModuleTestHelpers.CreateModule(moduleType, generated, "typed_unary");
+        using var input = global::TorchSharp.torch.tensor(inputValues, [inputValues.Length], dtype: inputType);
+        using var output = (global::TorchSharp.torch.Tensor)moduleType.GetMethod("forward")!.Invoke(module, [input])!;
+        return output.data<float>().ToArray();
     }
 
     private static int[] ExecuteGeneratedInt32Unary(CompilerResult<IFile[]> generated, string operationName, int[] inputValues)
@@ -3029,6 +3243,25 @@ public sealed class BooleanPointwiseCompilerTests
         for (var index = 0; index < expected.Length; index++)
         {
             Assert.InRange(MathF.Abs(expected[index] - actual[index]), 0f, 1e-6f * MathF.Max(1f, MathF.Abs(expected[index])));
+        }
+    }
+
+    private static void AssertSpecialSignFloatResultsEqual(float[] expected, float[] actual)
+    {
+        Assert.Equal(expected.Length, actual.Length);
+        for (var index = 0; index < expected.Length; index++)
+        {
+            if (float.IsNaN(expected[index]))
+            {
+                Assert.True(float.IsNaN(actual[index]), $"Expected NaN at index {index}, got {actual[index]}.");
+                continue;
+            }
+
+            Assert.Equal(expected[index], actual[index]);
+            if (expected[index] == 0f)
+            {
+                Assert.Equal(float.IsNegative(expected[index]), float.IsNegative(actual[index]));
+            }
         }
     }
 }

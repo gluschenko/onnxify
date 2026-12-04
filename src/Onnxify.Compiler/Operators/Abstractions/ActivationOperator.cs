@@ -34,17 +34,20 @@ internal abstract class ActivationOperator<TNode> : CompilerOperator<TNode>
     public override string? ValidateOnnxNode(OnnxNode node, IReadOnlyDictionary<string, CompilerType> knownTypes)
     {
         var baseError = base.ValidateOnnxNode(node, knownTypes);
-        if (baseError is not null || SupportedInputTypes is null)
+        if (baseError is not null)
         {
             return baseError;
         }
 
-        return ValidateKnownElementTypes(
-            node.OpType,
-            node.Inputs.Take(InputCount).Select(static input => input.Name),
-            knownTypes,
-            SupportedInputTypes,
-            "the ONNX Runtime CPU kernel and TorchLib converter intersection does not include this type.");
+        var inputTypeError = SupportedInputTypes is null
+            ? null
+            : ValidateKnownElementTypes(
+                node.OpType,
+                node.Inputs.Take(InputCount).Select(static input => input.Name),
+                knownTypes,
+                SupportedInputTypes,
+                "the ONNX Runtime CPU kernel and TorchLib converter intersection does not include this type.");
+        return inputTypeError ?? ValidateOutputElementType(node, knownTypes);
     }
 
     public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)

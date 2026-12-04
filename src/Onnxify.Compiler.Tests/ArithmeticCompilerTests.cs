@@ -308,11 +308,14 @@ public sealed class ArithmeticCompilerTests
     }
 
     [Theory]
-    [InlineData("torch.add(left, right, alpha: 2f)")]
-    [InlineData("torch.sub(left, right, alpha: 2f)")]
-    [InlineData("torch.add(left, right, alpha: scale)")]
-    [InlineData("torch.sub(left, right, alpha: scale)")]
-    public void AddAndSubRejectUnsupportedAlphaOverloadsWithSourceDiagnostics(string expression)
+    [InlineData("torch.add(left, right, alpha: 2f)", "statically known tensor element type")]
+    [InlineData("torch.sub(left, right, alpha: 2f)", "statically known tensor element type")]
+    [InlineData("torch.add(left, right, alpha: scale)", "compile-time numeric scalar")]
+    [InlineData("torch.sub(left, right, alpha: scale)", "compile-time numeric scalar")]
+    public void AddAndSubRejectUnsupportedAlphaOverloadsWithSourceDiagnostics(
+        string expression,
+        string expectedMessage
+    )
     {
         // TorchLib overloads: third_party/onnxscript/onnxscript/function_libs/torch_lib/ops/core.py::aten_add and ::aten_sub.
         var source = $"public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor left, global::TorchSharp.torch.Tensor right, float scale) {{ return {expression}; }}";
@@ -322,8 +325,10 @@ public sealed class ArithmeticCompilerTests
         var diagnostic = Assert.Single(result.Diagnostics);
         Assert.Equal(CompilerDiagnosticSeverity.Error, diagnostic.Severity);
         Assert.Equal(CompilerDiagnosticCodes.Unsupported, diagnostic.Code);
+        Assert.Contains(expectedMessage, diagnostic.Message, StringComparison.Ordinal);
         Assert.NotNull(diagnostic.Span);
     }
+
 
     [Fact]
     public void KnownIncompatibleBroadcastShapesProduceAnExplicitDiagnostic()
@@ -823,8 +828,12 @@ public sealed class ArithmeticCompilerTests
         }));
         if (baseType != "Float32")
         {
-            model.Graph.AddNode(new OnnxNode("cast_pow_output", "Cast", string.Empty, string.Empty,
-                [new OnnxEdge(powOutput.Name)], [new OnnxEdge(output.Name)], [new OnnxAttribute<long>("to", 1L)]));
+            model.Graph.AddNode(new Onnxify.Cast("cast_pow_output", new Onnxify.CastInputOutputOptions
+            {
+                Input = new OnnxEdge(powOutput.Name),
+                To = 1,
+                Output = new OnnxEdge(output.Name),
+            }));
         }
 
         return model;
@@ -838,8 +847,12 @@ public sealed class ArithmeticCompilerTests
 
             var code = OnnxCodeForPow(targetType);
             var castOutput = model.Graph.AddValue(name, new OnnxTensorType(ClrTypeForPow(targetType), OnnxTensorShape.Create(shape), string.Empty));
-            model.Graph.AddNode(new OnnxNode($"cast_{name}", "Cast", string.Empty, string.Empty,
-                [new OnnxEdge(input.Name)], [new OnnxEdge(castOutput.Name)], [new OnnxAttribute<long>("to", code)]));
+            model.Graph.AddNode(new Onnxify.Cast($"cast_{name}", new Onnxify.CastInputOutputOptions
+            {
+                Input = new OnnxEdge(input.Name),
+                To = code,
+                Output = new OnnxEdge(castOutput.Name),
+            }));
             return castOutput;
         }
     }
@@ -2165,10 +2178,22 @@ public sealed class ArithmeticCompilerTests
         var scale = model.Graph.AddValue("scale", OnnxTensorType.Create<float>([]));
         var scaled = model.Graph.AddValue("scaled", OnnxTensorType.Create<float>(shape));
         var rounded = model.Graph.AddValue("rounded", OnnxTensorType.Create<float>(shape));
-        model.Graph.AddNode(new OnnxNode("cast_ten", "CastLike", string.Empty, string.Empty,
-            [new OnnxEdge(ten.Name), new OnnxEdge(input.Name)], [new OnnxEdge(tenLike.Name)], []));
-        model.Graph.AddNode(new OnnxNode("cast_decimals", "CastLike", string.Empty, string.Empty,
-            [new OnnxEdge(decimalsValue.Name), new OnnxEdge(input.Name)], [new OnnxEdge(decimalsLike.Name)], []));
+        model.Graph.AddNode(new Onnxify.CastLike("cast_ten", new Onnxify.CastLikeInputOutputOptions
+        {
+            Input = new OnnxEdge(ten.Name),
+            TargetType = new OnnxEdge(input.Name),
+            Output = new OnnxEdge(tenLike.Name),
+            Saturate = null,
+            RoundMode = null,
+        }));
+        model.Graph.AddNode(new Onnxify.CastLike("cast_decimals", new Onnxify.CastLikeInputOutputOptions
+        {
+            Input = new OnnxEdge(decimalsValue.Name),
+            TargetType = new OnnxEdge(input.Name),
+            Output = new OnnxEdge(decimalsLike.Name),
+            Saturate = null,
+            RoundMode = null,
+        }));
         model.Graph.AddNode(new Onnxify.Pow("pow", new Onnxify.PowInputOutputOptions
         {
             X = new OnnxEdge(tenLike.Name),
@@ -2228,20 +2253,38 @@ public sealed class ArithmeticCompilerTests
         var oneLike = model.Graph.AddValue("one_like", OnnxTensorType.Create<float>([]));
         var sine = model.Graph.AddValue("sine", OnnxTensorType.Create<float>(shape));
         var ratio = model.Graph.AddValue("ratio", OnnxTensorType.Create<float>(shape));
-        model.Graph.AddNode(new OnnxNode("cast_pi", "CastLike", string.Empty, string.Empty,
-            [new OnnxEdge(pi.Name), new OnnxEdge(input.Name)], [new OnnxEdge(piLike.Name)], []));
+        model.Graph.AddNode(new Onnxify.CastLike("cast_pi", new Onnxify.CastLikeInputOutputOptions
+        {
+            Input = new OnnxEdge(pi.Name),
+            TargetType = new OnnxEdge(input.Name),
+            Output = new OnnxEdge(piLike.Name),
+            Saturate = null,
+            RoundMode = null,
+        }));
         model.Graph.AddNode(new Onnxify.Mul("multiply", new Onnxify.MulInputOutputOptions
         {
             A = new OnnxEdge(input.Name), B = new OnnxEdge(piLike.Name), C = new OnnxEdge(piInput.Name),
         }));
-        model.Graph.AddNode(new OnnxNode("cast_zero", "CastLike", string.Empty, string.Empty,
-            [new OnnxEdge(zero.Name), new OnnxEdge(input.Name)], [new OnnxEdge(zeroLike.Name)], []));
+        model.Graph.AddNode(new Onnxify.CastLike("cast_zero", new Onnxify.CastLikeInputOutputOptions
+        {
+            Input = new OnnxEdge(zero.Name),
+            TargetType = new OnnxEdge(input.Name),
+            Output = new OnnxEdge(zeroLike.Name),
+            Saturate = null,
+            RoundMode = null,
+        }));
         model.Graph.AddNode(new Onnxify.Equal("equal", new Onnxify.EqualInputOutputOptions
         {
             A = new OnnxEdge(input.Name), B = new OnnxEdge(zeroLike.Name), C = new OnnxEdge(condition.Name),
         }));
-        model.Graph.AddNode(new OnnxNode("cast_one", "CastLike", string.Empty, string.Empty,
-            [new OnnxEdge(one.Name), new OnnxEdge(input.Name)], [new OnnxEdge(oneLike.Name)], []));
+        model.Graph.AddNode(new Onnxify.CastLike("cast_one", new Onnxify.CastLikeInputOutputOptions
+        {
+            Input = new OnnxEdge(one.Name),
+            TargetType = new OnnxEdge(input.Name),
+            Output = new OnnxEdge(oneLike.Name),
+            Saturate = null,
+            RoundMode = null,
+        }));
         model.Graph.AddNode(new Onnxify.Sin("sin", new Onnxify.SinInputOutputOptions
         {
             Input = new OnnxEdge(piInput.Name), Output = new OnnxEdge(sine.Name),
@@ -3138,8 +3181,12 @@ public sealed class ArithmeticCompilerTests
         var shape = new OnnxDimension[] { new OnnxDimension<long>(1) };
         var input = model.Graph.AddInput("input", OnnxTensorType.Create<float>(shape));
         var output = model.Graph.AddOutput("output", new OnnxTensorType(ClrTypeForCastCode(onnxType), OnnxTensorShape.Create(shape), string.Empty));
-        model.Graph.AddNode(new OnnxNode("cast", "Cast", string.Empty, string.Empty,
-            [new OnnxEdge(input.Name)], [new OnnxEdge(output.Name)], [new OnnxAttribute<long>("to", onnxType)]));
+        model.Graph.AddNode(new Onnxify.Cast("cast", new Onnxify.CastInputOutputOptions
+        {
+            Input = new OnnxEdge(input.Name),
+            To = onnxType,
+            Output = new OnnxEdge(output.Name),
+        }));
 
         var imported = Compiler.CreateTreeFromOnnx(model);
         Assert.False(imported.IsSuccess);
@@ -3236,14 +3283,14 @@ public sealed class ArithmeticCompilerTests
                 _ => throw new ArgumentOutOfRangeException(nameof(mappingName)),
             }]);
         var typedConstant = new OnnxEdge("typed_constant");
-        model.Graph.AddNode(new OnnxNode(
-            "constant_cast",
-            "CastLike",
-            string.Empty,
-            string.Empty,
-            [constant, new OnnxEdge(input.Name)],
-            [typedConstant],
-            []));
+        model.Graph.AddNode(new Onnxify.CastLike("constant_cast", new Onnxify.CastLikeInputOutputOptions
+        {
+            Input = constant,
+            TargetType = new OnnxEdge(input.Name),
+            Output = typedConstant,
+            Saturate = null,
+            RoundMode = null,
+        }));
         if (mappingName == "Exp2")
         {
             model.Graph.AddNode(new Onnxify.Pow("exp2", new Onnxify.PowInputOutputOptions
@@ -3304,14 +3351,14 @@ public sealed class ArithmeticCompilerTests
         var output = model.Graph.AddOutput("output", OnnxTensorType.Create<double>([new OnnxDimension<long>(5)]));
         var two = model.Graph.AddTensor("two", [], [2d]);
         var typedTwo = new OnnxEdge("typed_two");
-        model.Graph.AddNode(new OnnxNode(
-            "cast_two_like_input",
-            "CastLike",
-            string.Empty,
-            string.Empty,
-            [two, new OnnxEdge(input.Name)],
-            [typedTwo],
-            []));
+        model.Graph.AddNode(new Onnxify.CastLike("cast_two_like_input", new Onnxify.CastLikeInputOutputOptions
+        {
+            Input = two,
+            TargetType = new OnnxEdge(input.Name),
+            Output = typedTwo,
+            Saturate = null,
+            RoundMode = null,
+        }));
         model.Graph.AddNode(new Onnxify.Pow("exp2", new Onnxify.PowInputOutputOptions
         {
             X = typedTwo,
@@ -3556,14 +3603,14 @@ public sealed class ArithmeticCompilerTests
         var one = model.Graph.AddTensor("one", [], [1f]);
         var typedOne = new OnnxEdge("typed_one");
         var erf = model.Graph.AddValue("erf", OnnxTensorType.Create<Half>(shape));
-        model.Graph.AddNode(new OnnxNode(
-            "one_cast",
-            "CastLike",
-            string.Empty,
-            string.Empty,
-            [one, new OnnxEdge(input.Name)],
-            [typedOne],
-            []));
+        model.Graph.AddNode(new Onnxify.CastLike("one_cast", new Onnxify.CastLikeInputOutputOptions
+        {
+            Input = one,
+            TargetType = new OnnxEdge(input.Name),
+            Output = typedOne,
+            Saturate = null,
+            RoundMode = null,
+        }));
         model.Graph.AddNode(new Onnxify.Erf("erf", new Onnxify.ErfInputOutputOptions
         {
             Input = new OnnxEdge(input.Name),
@@ -4314,14 +4361,7 @@ public sealed class ArithmeticCompilerTests
         var left = model.Graph.AddInput("left", OnnxTensorType.Create<int>([2, 1]));
         var right = model.Graph.AddInput("right", OnnxTensorType.Create<int>([1, 2]));
         var output = model.Graph.AddOutput("output", OnnxTensorType.Create<int>([2, 2]));
-        model.Graph.AddNode(new OnnxNode(
-            $"{opType.ToLowerInvariant()}_node",
-            opType,
-            string.Empty,
-            string.Empty,
-            [new OnnxEdge(left.Name), new OnnxEdge(right.Name)],
-            [new OnnxEdge(output.Name)],
-            []));
+        model.Graph.AddNode(CreateTypedBitwiseNode(opType, left.Name, right.Name, output.Name));
 
         var imported = Compiler.CreateTreeFromOnnx(model);
         Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
@@ -4364,6 +4404,361 @@ public sealed class ArithmeticCompilerTests
         Assert.Contains(reverse.Diagnostics, diagnostic => diagnostic.Code == CompilerDiagnosticCodes.Unsupported);
     }
 
+    [Theory]
+    [InlineData("BitwiseAnd", "Int8")]
+    [InlineData("BitwiseOr", "Int8")]
+    [InlineData("BitwiseXor", "Int8")]
+    [InlineData("BitwiseAnd", "Int16")]
+    [InlineData("BitwiseOr", "Int16")]
+    [InlineData("BitwiseXor", "Int16")]
+    [InlineData("BitwiseAnd", "Int64")]
+    [InlineData("BitwiseOr", "Int64")]
+    [InlineData("BitwiseXor", "Int64")]
+    [InlineData("BitwiseAnd", "UInt8")]
+    [InlineData("BitwiseOr", "UInt8")]
+    [InlineData("BitwiseXor", "UInt8")]
+    public void IntegerBitwiseOperatorsMatchRuntimeAcrossSupportedTypes(string opType, string elementTypeName)
+    {
+        switch (elementTypeName)
+        {
+            case "Int8":
+                AssertIntegerBitwiseParity(opType, (sbyte)10, (sbyte)12, (sbyte)6, (sbyte)5,
+                    static (values, shape) => global::TorchSharp.torch.tensor(values, shape, dtype: global::TorchSharp.torch.ScalarType.Int8),
+                    static tensor => tensor.data<sbyte>().ToArray(),
+                    opType switch
+                    {
+                        "BitwiseAnd" => static (left, right) => (sbyte)(left & right),
+                        "BitwiseOr" => static (left, right) => (sbyte)(left | right),
+                        _ => static (left, right) => (sbyte)(left ^ right),
+                    },
+                    opType switch
+                    {
+                        "BitwiseAnd" => static (left, right) => global::TorchSharp.torch.bitwise_and(left, right),
+                        "BitwiseOr" => static (left, right) => global::TorchSharp.torch.bitwise_or(left, right),
+                        _ => static (left, right) => global::TorchSharp.torch.bitwise_xor(left, right),
+                    });
+                break;
+            case "Int16":
+                AssertIntegerBitwiseParity(opType, (short)10, (short)12, (short)6, (short)5,
+                    static (values, shape) => global::TorchSharp.torch.tensor(values, shape, dtype: global::TorchSharp.torch.ScalarType.Int16),
+                    static tensor => tensor.data<short>().ToArray(),
+                    opType switch
+                    {
+                        "BitwiseAnd" => static (left, right) => (short)(left & right),
+                        "BitwiseOr" => static (left, right) => (short)(left | right),
+                        _ => static (left, right) => (short)(left ^ right),
+                    },
+                    opType switch
+                    {
+                        "BitwiseAnd" => static (left, right) => global::TorchSharp.torch.bitwise_and(left, right),
+                        "BitwiseOr" => static (left, right) => global::TorchSharp.torch.bitwise_or(left, right),
+                        _ => static (left, right) => global::TorchSharp.torch.bitwise_xor(left, right),
+                    });
+                break;
+            case "Int64":
+                AssertIntegerBitwiseParity(opType, 10L, 12L, 6L, 5L,
+                    static (values, shape) => global::TorchSharp.torch.tensor(values, shape, dtype: global::TorchSharp.torch.ScalarType.Int64),
+                    static tensor => tensor.data<long>().ToArray(),
+                    opType switch
+                    {
+                        "BitwiseAnd" => static (left, right) => left & right,
+                        "BitwiseOr" => static (left, right) => left | right,
+                        _ => static (left, right) => left ^ right,
+                    },
+                    opType switch
+                    {
+                        "BitwiseAnd" => static (left, right) => global::TorchSharp.torch.bitwise_and(left, right),
+                        "BitwiseOr" => static (left, right) => global::TorchSharp.torch.bitwise_or(left, right),
+                        _ => static (left, right) => global::TorchSharp.torch.bitwise_xor(left, right),
+                    });
+                break;
+            case "UInt8":
+                AssertIntegerBitwiseParity(opType, (byte)10, (byte)12, (byte)6, (byte)5,
+                    static (values, shape) => global::TorchSharp.torch.tensor(values, shape, dtype: global::TorchSharp.torch.ScalarType.Byte),
+                    static tensor => tensor.data<byte>().ToArray(),
+                    opType switch
+                    {
+                        "BitwiseAnd" => static (left, right) => (byte)(left & right),
+                        "BitwiseOr" => static (left, right) => (byte)(left | right),
+                        _ => static (left, right) => (byte)(left ^ right),
+                    },
+                    opType switch
+                    {
+                        "BitwiseAnd" => static (left, right) => global::TorchSharp.torch.bitwise_and(left, right),
+                        "BitwiseOr" => static (left, right) => global::TorchSharp.torch.bitwise_or(left, right),
+                        _ => static (left, right) => global::TorchSharp.torch.bitwise_xor(left, right),
+                    });
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(elementTypeName));
+        }
+    }
+
+    [Theory]
+    [InlineData("BitwiseAnd", "Boolean")]
+    [InlineData("BitwiseOr", "Boolean")]
+    [InlineData("BitwiseXor", "Boolean")]
+    [InlineData("BitwiseAnd", "UInt16")]
+    [InlineData("BitwiseOr", "UInt16")]
+    [InlineData("BitwiseXor", "UInt16")]
+    [InlineData("BitwiseAnd", "UInt32")]
+    [InlineData("BitwiseOr", "UInt32")]
+    [InlineData("BitwiseXor", "UInt32")]
+    [InlineData("BitwiseAnd", "UInt64")]
+    [InlineData("BitwiseOr", "UInt64")]
+    [InlineData("BitwiseXor", "UInt64")]
+    [InlineData("BitwiseAnd", "Float16")]
+    [InlineData("BitwiseOr", "Float32")]
+    [InlineData("BitwiseXor", "Float64")]
+    public void IntegerBitwiseBinaryOperatorsRejectUnsupportedTypes(string opType, string elementTypeName)
+    {
+        var tensorType = CreateBitwiseTensorType(elementTypeName, [2]);
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        var left = model.Graph.AddInput("left", tensorType);
+        var right = model.Graph.AddInput("right", tensorType);
+        var output = model.Graph.AddOutput("output", tensorType);
+        model.Graph.AddNode(CreateTypedBitwiseNode(opType, left.Name, right.Name, output.Name));
+
+        var imported = Compiler.CreateTreeFromOnnx(model);
+
+        Assert.False(imported.IsSuccess);
+        Assert.Contains(imported.Diagnostics, diagnostic =>
+            diagnostic.Code == CompilerDiagnosticCodes.Unsupported
+            && diagnostic.Message.Contains("Int8/16/32/64 and UInt8", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("BitwiseAnd")]
+    [InlineData("BitwiseOr")]
+    [InlineData("BitwiseXor")]
+    public void IntegerBitwiseBinaryOperatorsRejectMismatchedInputTypes(string opType)
+    {
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        var left = model.Graph.AddInput("left", OnnxTensorType.Create<sbyte>([2]));
+        var right = model.Graph.AddInput("right", OnnxTensorType.Create<short>([2]));
+        var output = model.Graph.AddOutput("output", OnnxTensorType.Create<sbyte>([2]));
+        model.Graph.AddNode(CreateTypedBitwiseNode(opType, left.Name, right.Name, output.Name));
+
+        var imported = Compiler.CreateTreeFromOnnx(model);
+
+        Assert.False(imported.IsSuccess);
+        Assert.Contains(imported.Diagnostics, diagnostic =>
+            diagnostic.Code == CompilerDiagnosticCodes.Unsupported
+            && diagnostic.Message.Contains("requires matching input element types", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("bitwise_and", false)]
+    [InlineData("bitwise_and", true)]
+    [InlineData("bitwise_or", false)]
+    [InlineData("bitwise_or", true)]
+    [InlineData("bitwise_xor", false)]
+    [InlineData("bitwise_xor", true)]
+    public void IntegerBitwiseScalarOverloadsAreRejectedWithSourceDiagnostics(string methodName, bool scalarFirst)
+    {
+        var arguments = scalarFirst ? "3, input" : "input, 3";
+        var source = $"public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) {{ return torch.{methodName}({arguments}); }}";
+
+        var result = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+
+        Assert.False(result.IsSuccess);
+        Assert.Contains(result.Diagnostics, diagnostic =>
+            diagnostic.Code == CompilerDiagnosticCodes.Unsupported
+            && diagnostic.Span is not null);
+    }
+
+    [Theory]
+    [InlineData("BitwiseAnd")]
+    [InlineData("BitwiseOr")]
+    [InlineData("BitwiseXor")]
+    [InlineData("BitwiseNot")]
+    public void IntegerBitwiseOperatorsRejectMismatchedOutputType(string opType)
+    {
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        var input = model.Graph.AddInput("input", OnnxTensorType.Create<int>([2]));
+        var output = model.Graph.AddOutput("output", OnnxTensorType.Create<long>([2]));
+        if (opType == "BitwiseNot")
+        {
+            model.Graph.AddNode(new Onnxify.BitwiseNot("bitwise_not", new Onnxify.BitwiseNotInputOutputOptions
+            {
+                X = new OnnxEdge(input.Name),
+                Y = new OnnxEdge(output.Name),
+            }));
+        }
+        else
+        {
+            var right = model.Graph.AddInput("right", OnnxTensorType.Create<int>([2]));
+            model.Graph.AddNode(CreateTypedBitwiseNode(opType, input.Name, right.Name, output.Name));
+        }
+
+        var imported = Compiler.CreateTreeFromOnnx(model);
+
+        Assert.False(imported.IsSuccess);
+        Assert.Contains(imported.Diagnostics, diagnostic =>
+            diagnostic.Code == CompilerDiagnosticCodes.Unsupported
+            && diagnostic.Message.Contains("input and output element types must match", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("Boolean")]
+    [InlineData("UInt16")]
+    [InlineData("UInt32")]
+    [InlineData("UInt64")]
+    [InlineData("Float16")]
+    [InlineData("Float32")]
+    [InlineData("Float64")]
+    public void IntegerBitwiseNotRejectsUnsupportedTypes(string elementTypeName)
+    {
+        var tensorType = CreateBitwiseTensorType(elementTypeName, [2]);
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        var input = model.Graph.AddInput("input", tensorType);
+        var output = model.Graph.AddOutput("output", tensorType);
+        model.Graph.AddNode(new Onnxify.BitwiseNot("bitwise_not", new Onnxify.BitwiseNotInputOutputOptions
+        {
+            X = new OnnxEdge(input.Name),
+            Y = new OnnxEdge(output.Name),
+        }));
+
+        var imported = Compiler.CreateTreeFromOnnx(model);
+
+        Assert.False(imported.IsSuccess);
+        Assert.Contains(imported.Diagnostics, diagnostic =>
+            diagnostic.Code == CompilerDiagnosticCodes.Unsupported
+            && diagnostic.Message.Contains("Int8/16/32/64 and UInt8", StringComparison.Ordinal));
+    }
+
+    private static void AssertIntegerBitwiseParity<T>(
+        string opType,
+        T firstLeft,
+        T secondLeft,
+        T firstRight,
+        T secondRight,
+        Func<T[], long[], global::TorchSharp.torch.Tensor> createTensor,
+        Func<global::TorchSharp.torch.Tensor, T[]> readTensor,
+        Func<T, T, T> applyBitwise,
+        Func<global::TorchSharp.torch.Tensor, global::TorchSharp.torch.Tensor, global::TorchSharp.torch.Tensor> applyTorchBitwise)
+        where T : unmanaged
+    {
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        var left = model.Graph.AddInput("left", OnnxTensorType.Create<T>([2, 1]));
+        var right = model.Graph.AddInput("right", OnnxTensorType.Create<T>([1, 2]));
+        var output = model.Graph.AddOutput("output", OnnxTensorType.Create<T>([2, 2]));
+        model.Graph.AddNode(CreateTypedBitwiseNode(opType, left.Name, right.Name, output.Name));
+
+        var imported = Compiler.CreateTreeFromOnnx(model);
+        Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
+        var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations));
+        Assert.Equal(opType, operation.Descriptor.Name);
+        Assert.Equal(CompilerOperationCapability.ImportOnly, operation.Descriptor.Capability);
+        var emitted = Compiler.GenerateOnnx(imported.Value);
+        Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+        Assert.Equal(opType, Assert.Single(emitted.Value!.Graph.Nodes).OpType);
+
+        var leftValues = new[] { firstLeft, secondLeft };
+        var rightValues = new[] { firstRight, secondRight };
+        var expected = new[]
+        {
+            applyBitwise(firstLeft, firstRight), applyBitwise(firstLeft, secondRight),
+            applyBitwise(secondLeft, firstRight), applyBitwise(secondLeft, secondRight),
+        };
+        Assert.Equal(expected, ExecuteOnnxIntegerBitwise(model, leftValues, rightValues));
+        Assert.Equal(expected, ExecuteOnnxIntegerBitwise(emitted.Value, leftValues, rightValues));
+
+        var generated = Compiler.GenerateSourceCode(imported.Value);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        Assert.Equal(expected, ExecuteGeneratedIntegerBitwise(generated, leftValues, rightValues, createTensor, readTensor));
+
+        using var eagerLeft = createTensor(leftValues, [2L, 1L]);
+        using var eagerRight = createTensor(rightValues, [1L, 2L]);
+        using var eagerOutput = applyTorchBitwise(eagerLeft, eagerRight);
+        Assert.Equal(expected, readTensor(eagerOutput));
+    }
+
+    private static OnnxNode CreateTypedBitwiseNode(string opType, string left, string right, string output)
+    {
+        var leftEdge = new OnnxEdge(left);
+        var rightEdge = new OnnxEdge(right);
+        var outputEdge = new OnnxEdge(output);
+        return opType switch
+        {
+            "BitwiseAnd" => new Onnxify.BitwiseAnd("bitwise_node", new Onnxify.BitwiseAndInputOutputOptions
+            {
+                A = leftEdge, B = rightEdge, C = outputEdge,
+            }),
+            "BitwiseOr" => new Onnxify.BitwiseOr("bitwise_node", new Onnxify.BitwiseOrInputOutputOptions
+            {
+                A = leftEdge, B = rightEdge, C = outputEdge,
+            }),
+            "BitwiseXor" => new Onnxify.BitwiseXor("bitwise_node", new Onnxify.BitwiseXorInputOutputOptions
+            {
+                A = leftEdge, B = rightEdge, C = outputEdge,
+            }),
+            _ => throw new ArgumentOutOfRangeException(nameof(opType), opType, "Unsupported integer bitwise operator."),
+        };
+    }
+
+    private static OnnxTensorType CreateBitwiseTensorType(string elementTypeName, OnnxDimension[] dimensions) => elementTypeName switch
+    {
+        "Boolean" => OnnxTensorType.Create<bool>(dimensions),
+        "Float16" => OnnxTensorType.Create<Half>(dimensions),
+        "Float32" => OnnxTensorType.Create<float>(dimensions),
+        "Float64" => OnnxTensorType.Create<double>(dimensions),
+        "UInt16" => OnnxTensorType.Create<ushort>(dimensions),
+        "UInt32" => OnnxTensorType.Create<uint>(dimensions),
+        "UInt64" => OnnxTensorType.Create<ulong>(dimensions),
+        _ => throw new ArgumentOutOfRangeException(nameof(elementTypeName), elementTypeName, "Unsupported bitwise test fixture type."),
+    };
+
+    private static T[] ExecuteOnnxIntegerBitwise<T>(OnnxModel model, T[] leftValues, T[] rightValues)
+        where T : unmanaged
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"onnxify-bitwise-{typeof(T).Name}-{Guid.NewGuid():N}.onnx");
+        try
+        {
+            model.Save(path, overwrite: true);
+            using var session = new InferenceSession(path);
+            using var results = session.Run(
+            [
+                NamedOnnxValue.CreateFromTensor("left", new DenseTensor<T>(leftValues, [2, 1])),
+                NamedOnnxValue.CreateFromTensor("right", new DenseTensor<T>(rightValues, [1, 2])),
+            ]);
+            return results.Single().AsTensor<T>().ToArray();
+        }
+        finally
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+    }
+
+    private static T[] ExecuteGeneratedIntegerBitwise<T>(
+        CompilerResult<IFile[]> generated,
+        T[] leftValues,
+        T[] rightValues,
+        Func<T[], long[], global::TorchSharp.torch.Tensor> createTensor,
+        Func<global::TorchSharp.torch.Tensor, T[]> readTensor)
+        where T : unmanaged
+    {
+        var compilation = CSharpCompilation.Create(
+            $"Onnxify.Bitwise{typeof(T).Name}{Guid.NewGuid():N}",
+            [CSharpSyntaxTree.ParseText(generated.SourceCode())],
+            CompilationReferences(),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var assemblyBytes = new MemoryStream();
+        var emit = compilation.Emit(assemblyBytes);
+        Assert.True(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics.Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)));
+        assemblyBytes.Position = 0;
+        var assembly = AssemblyLoadContext.Default.LoadFromStream(assemblyBytes);
+        var moduleType = assembly.GetTypes().Single(static type => type.Name.Contains("TorchModule", StringComparison.Ordinal));
+        using var module = GeneratedModuleTestHelpers.CreateModule(moduleType, generated, "int32_fmod");
+        using var left = createTensor(leftValues, [2L, 1L]);
+        using var right = createTensor(rightValues, [1L, 2L]);
+        using var output = (global::TorchSharp.torch.Tensor)moduleType.GetMethod("forward")!.Invoke(module, [left, right])!;
+        return readTensor(output);
+    }
+
     [Fact]
     public void IntegerBitwiseNotImportsAndRuns()
     {
@@ -4373,14 +4768,11 @@ public sealed class ArithmeticCompilerTests
         var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
         var input = model.Graph.AddInput("input", OnnxTensorType.Create<int>([values.Length]));
         var output = model.Graph.AddOutput("output", OnnxTensorType.Create<int>([values.Length]));
-        model.Graph.AddNode(new OnnxNode(
-            "bitwise_not_node",
-            "BitwiseNot",
-            string.Empty,
-            string.Empty,
-            [new OnnxEdge(input.Name)],
-            [new OnnxEdge(output.Name)],
-            []));
+        model.Graph.AddNode(new Onnxify.BitwiseNot("bitwise_not_node", new Onnxify.BitwiseNotInputOutputOptions
+        {
+            X = new OnnxEdge(input.Name),
+            Y = new OnnxEdge(output.Name),
+        }));
 
         var imported = Compiler.CreateTreeFromOnnx(model);
         Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
@@ -4397,6 +4789,240 @@ public sealed class ArithmeticCompilerTests
     }
 
     [Theory]
+    [InlineData("Add")]
+    [InlineData("Greater")]
+    [InlineData("Less")]
+    [InlineData("And")]
+    [InlineData("Pow")]
+    public void BinaryOperatorsRejectInvalidOutputElementTypes(string opType)
+    {
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        OnnxValue left;
+        OnnxValue right;
+        OnnxValue output;
+        switch (opType)
+        {
+            case "Add":
+                left = model.Graph.AddInput("left", OnnxTensorType.Create<int>([2]));
+                right = model.Graph.AddInput("right", OnnxTensorType.Create<int>([2]));
+                output = model.Graph.AddOutput("output", OnnxTensorType.Create<float>([2]));
+                model.Graph.AddNode(new Onnxify.Add("add", new Onnxify.AddInputOutputOptions
+                {
+                    A = new OnnxEdge(left.Name), B = new OnnxEdge(right.Name), C = new OnnxEdge(output.Name),
+                }));
+                break;
+            case "Less":
+                left = model.Graph.AddInput("left", OnnxTensorType.Create<float>([2]));
+                right = model.Graph.AddInput("right", OnnxTensorType.Create<float>([2]));
+                output = model.Graph.AddOutput("output", OnnxTensorType.Create<float>([2]));
+                model.Graph.AddNode(new Onnxify.Less("less", new Onnxify.LessInputOutputOptions
+                {
+                    A = new OnnxEdge(left.Name), B = new OnnxEdge(right.Name), C = new OnnxEdge(output.Name),
+                }));
+                break;
+            case "Greater":
+                left = model.Graph.AddInput("left", OnnxTensorType.Create<float>([2]));
+                right = model.Graph.AddInput("right", OnnxTensorType.Create<float>([2]));
+                output = model.Graph.AddOutput("output", OnnxTensorType.Create<float>([2]));
+                model.Graph.AddNode(new Onnxify.Greater("greater", new Onnxify.GreaterInputOutputOptions
+                {
+                    A = new OnnxEdge(left.Name), B = new OnnxEdge(right.Name), C = new OnnxEdge(output.Name),
+                }));
+                break;
+            case "And":
+                left = model.Graph.AddInput("left", OnnxTensorType.Create<bool>([2]));
+                right = model.Graph.AddInput("right", OnnxTensorType.Create<bool>([2]));
+                output = model.Graph.AddOutput("output", OnnxTensorType.Create<int>([2]));
+                model.Graph.AddNode(new Onnxify.And("and", new Onnxify.AndInputOutputOptions
+                {
+                    A = new OnnxEdge(left.Name), B = new OnnxEdge(right.Name), C = new OnnxEdge(output.Name),
+                }));
+                break;
+            case "Pow":
+                left = model.Graph.AddInput("left", OnnxTensorType.Create<float>([2]));
+                right = model.Graph.AddInput("right", OnnxTensorType.Create<double>([2]));
+                output = model.Graph.AddOutput("output", OnnxTensorType.Create<double>([2]));
+                model.Graph.AddNode(new Onnxify.Pow("pow", new Onnxify.PowInputOutputOptions
+                {
+                    X = new OnnxEdge(left.Name), Y = new OnnxEdge(right.Name), Z = new OnnxEdge(output.Name),
+                }));
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(opType));
+        }
+
+        var imported = Compiler.CreateTreeFromOnnx(model);
+
+        Assert.False(imported.IsSuccess);
+        Assert.Contains(imported.Diagnostics, diagnostic =>
+            diagnostic.Code == CompilerDiagnosticCodes.Unsupported
+            && diagnostic.Message.Contains("output element type", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("Mod")]
+    [InlineData("Neg")]
+    [InlineData("Not")]
+    public void SpecializedPointwiseOperatorsRejectInvalidOutputElementTypes(string opType)
+    {
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        var shape = new OnnxDimension[] { new OnnxDimension<long>(2) };
+        OnnxValue input;
+        OnnxValue output;
+        switch (opType)
+        {
+            case "Mod":
+                input = model.Graph.AddInput("left", OnnxTensorType.Create<float>(shape));
+                var divisor = model.Graph.AddInput("right", OnnxTensorType.Create<float>(shape));
+                output = model.Graph.AddOutput("output", OnnxTensorType.Create<double>(shape));
+                model.Graph.AddNode(new Onnxify.Mod("mod", new Onnxify.ModInputOutputOptions
+                {
+                    A = new OnnxEdge(input.Name), B = new OnnxEdge(divisor.Name), C = new OnnxEdge(output.Name),
+                }));
+                break;
+            case "Neg":
+                input = model.Graph.AddInput("input", OnnxTensorType.Create<float>(shape));
+                output = model.Graph.AddOutput("output", OnnxTensorType.Create<double>(shape));
+                model.Graph.AddNode(new Onnxify.Neg("neg", new Onnxify.NegInputOutputOptions
+                {
+                    X = new OnnxEdge(input.Name), Y = new OnnxEdge(output.Name),
+                }));
+                break;
+            case "Not":
+                input = model.Graph.AddInput("input", OnnxTensorType.Create<bool>(shape));
+                output = model.Graph.AddOutput("output", OnnxTensorType.Create<int>(shape));
+                model.Graph.AddNode(new Onnxify.Not("not", new Onnxify.NotInputOutputOptions
+                {
+                    X = new OnnxEdge(input.Name), Y = new OnnxEdge(output.Name),
+                }));
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(opType));
+        }
+
+        var imported = Compiler.CreateTreeFromOnnx(model);
+
+        Assert.False(imported.IsSuccess);
+        Assert.Contains(imported.Diagnostics, diagnostic =>
+            diagnostic.Code == CompilerDiagnosticCodes.Unsupported
+            && diagnostic.Message.Contains("output element type", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("Int8")]
+    [InlineData("Int16")]
+    [InlineData("Int64")]
+    [InlineData("UInt8")]
+    public void IntegerBitwiseNotMatchesRuntimeAcrossSupportedTypes(string elementTypeName)
+    {
+        switch (elementTypeName)
+        {
+            case "Int8":
+                AssertIntegerBitwiseNotParity(new sbyte[] { -10, 0, 1, sbyte.MaxValue },
+                    static (values, shape) => global::TorchSharp.torch.tensor(values, shape, dtype: global::TorchSharp.torch.ScalarType.Int8),
+                    static tensor => tensor.data<sbyte>().ToArray());
+                break;
+            case "Int16":
+                AssertIntegerBitwiseNotParity(new short[] { -10, 0, 1, short.MaxValue },
+                    static (values, shape) => global::TorchSharp.torch.tensor(values, shape, dtype: global::TorchSharp.torch.ScalarType.Int16),
+                    static tensor => tensor.data<short>().ToArray());
+                break;
+            case "Int64":
+                AssertIntegerBitwiseNotParity(new long[] { -10, 0, 1, long.MaxValue },
+                    static (values, shape) => global::TorchSharp.torch.tensor(values, shape, dtype: global::TorchSharp.torch.ScalarType.Int64),
+                    static tensor => tensor.data<long>().ToArray());
+                break;
+            case "UInt8":
+                AssertIntegerBitwiseNotParity(new byte[] { 0, 1, 10, byte.MaxValue },
+                    static (values, shape) => global::TorchSharp.torch.tensor(values, shape, dtype: global::TorchSharp.torch.ScalarType.Byte),
+                    static tensor => tensor.data<byte>().ToArray());
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(elementTypeName));
+        }
+    }
+
+    private static void AssertIntegerBitwiseNotParity<T>(
+        T[] values,
+        Func<T[], long[], global::TorchSharp.torch.Tensor> createTensor,
+        Func<global::TorchSharp.torch.Tensor, T[]> readTensor)
+        where T : unmanaged, System.Numerics.IBitwiseOperators<T, T, T>
+    {
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        var input = model.Graph.AddInput("input", OnnxTensorType.Create<T>([values.Length]));
+        var output = model.Graph.AddOutput("output", OnnxTensorType.Create<T>([values.Length]));
+        model.Graph.AddNode(new Onnxify.BitwiseNot("bitwise_not_node", new Onnxify.BitwiseNotInputOutputOptions
+        {
+            X = new OnnxEdge(input.Name),
+            Y = new OnnxEdge(output.Name),
+        }));
+
+        var imported = Compiler.CreateTreeFromOnnx(model);
+        Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
+        var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations));
+        Assert.Equal("BitwiseNot", operation.Descriptor.Name);
+        Assert.Equal(CompilerOperationCapability.ImportOnly, operation.Descriptor.Capability);
+        var expected = values.Select(static value => ~value).ToArray();
+        var emitted = Compiler.GenerateOnnx(imported.Value);
+        Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+        Assert.Equal(expected, ExecuteOnnxIntegerBitwiseNot(model, values));
+        Assert.Equal(expected, ExecuteOnnxIntegerBitwiseNot(emitted.Value!, values));
+        var generated = Compiler.GenerateSourceCode(imported.Value);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        Assert.Equal(expected, ExecuteGeneratedIntegerBitwiseNot(generated, values, createTensor, readTensor));
+
+        using var eagerInput = createTensor(values, [values.Length]);
+        using var eagerOutput = global::TorchSharp.torch.bitwise_not(eagerInput);
+        Assert.Equal(expected, readTensor(eagerOutput));
+    }
+
+    private static T[] ExecuteOnnxIntegerBitwiseNot<T>(OnnxModel model, T[] values)
+        where T : unmanaged
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"onnxify-bitwise-not-{typeof(T).Name}-{Guid.NewGuid():N}.onnx");
+        try
+        {
+            model.Save(path, overwrite: true);
+            using var session = new InferenceSession(path);
+            using var results = session.Run([
+                NamedOnnxValue.CreateFromTensor("input", new DenseTensor<T>(values, [values.Length])),
+            ]);
+            return results.Single().AsTensor<T>().ToArray();
+        }
+        finally
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+    }
+
+    private static T[] ExecuteGeneratedIntegerBitwiseNot<T>(
+        CompilerResult<IFile[]> generated,
+        T[] values,
+        Func<T[], long[], global::TorchSharp.torch.Tensor> createTensor,
+        Func<global::TorchSharp.torch.Tensor, T[]> readTensor)
+        where T : unmanaged
+    {
+        var compilation = CSharpCompilation.Create(
+            $"Onnxify.BitwiseNot{typeof(T).Name}{Guid.NewGuid():N}",
+            [CSharpSyntaxTree.ParseText(generated.SourceCode())],
+            CompilationReferences(),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var assemblyBytes = new MemoryStream();
+        var emit = compilation.Emit(assemblyBytes);
+        Assert.True(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics.Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)));
+        assemblyBytes.Position = 0;
+        var assembly = AssemblyLoadContext.Default.LoadFromStream(assemblyBytes);
+        var moduleType = assembly.GetTypes().Single(static type => type.Name.Contains("TorchModule", StringComparison.Ordinal));
+        using var module = GeneratedModuleTestHelpers.CreateModule(moduleType, generated, "int32_bitwise_unary");
+        using var input = createTensor(values, [values.Length]);
+        using var output = (global::TorchSharp.torch.Tensor)moduleType.GetMethod("forward")!.Invoke(module, [input])!;
+        return readTensor(output);
+    }
+
+    [Theory]
     [InlineData("LEFT")]
     [InlineData("RIGHT")]
     public void BitShiftImportsAndRunsWithUInt8Broadcasting(string direction)
@@ -4407,14 +5033,13 @@ public sealed class ArithmeticCompilerTests
         var left = model.Graph.AddInput("left", OnnxTensorType.Create<byte>([2, 1]));
         var right = model.Graph.AddInput("right", OnnxTensorType.Create<byte>([1, 2]));
         var output = model.Graph.AddOutput("output", OnnxTensorType.Create<byte>([2, 2]));
-        model.Graph.AddNode(new OnnxNode(
-            "bitshift_node",
-            "BitShift",
-            string.Empty,
-            string.Empty,
-            [new OnnxEdge(left.Name), new OnnxEdge(right.Name)],
-            [new OnnxEdge(output.Name)],
-            [new OnnxAttribute<string>("direction", direction)]));
+        model.Graph.AddNode(new Onnxify.BitShift("bitshift_node", new Onnxify.BitShiftInputOutputOptions
+        {
+            X = new OnnxEdge(left.Name),
+            Y = new OnnxEdge(right.Name),
+            Z = new OnnxEdge(output.Name),
+            Direction = direction,
+        }));
 
         var imported = Compiler.CreateTreeFromOnnx(model);
         Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
@@ -4457,22 +5082,121 @@ public sealed class ArithmeticCompilerTests
         Assert.Contains(reverse.Diagnostics, diagnostic => diagnostic.Code == CompilerDiagnosticCodes.Unsupported);
     }
 
-    [Fact]
-    public void BitShiftRejectsUnsupportedOnnxRuntimeCpuInputTypes()
+    [Theory]
+    [InlineData("LEFT", "UInt32")]
+    [InlineData("RIGHT", "UInt32")]
+    [InlineData("LEFT", "UInt64")]
+    [InlineData("RIGHT", "UInt64")]
+    public void BitShiftUInt32AndUInt64MatchRuntime(string direction, string elementTypeName)
+    {
+        if (elementTypeName == "UInt32")
+        {
+            AssertUnsignedBitShiftParity(
+                direction,
+                new uint[] { 16, 4 },
+                new uint[] { 1, 2 },
+                direction == "LEFT"
+                    ? static (left, right) => left << (int)right
+                    : static (left, right) => left >> (int)right);
+        }
+        else
+        {
+            AssertUnsignedBitShiftParity(
+                direction,
+                new ulong[] { 16, 4 },
+                new ulong[] { 1, 2 },
+                direction == "LEFT"
+                    ? static (left, right) => left << (int)right
+                    : static (left, right) => left >> (int)right);
+        }
+    }
+
+    private static void AssertUnsignedBitShiftParity<T>(
+        string direction,
+        T[] leftValues,
+        T[] rightValues,
+        Func<T, T, T> applyShift)
+        where T : unmanaged
+    {
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 18 });
+        var left = model.Graph.AddInput("left", OnnxTensorType.Create<T>([2, 1]));
+        var right = model.Graph.AddInput("right", OnnxTensorType.Create<T>([1, 2]));
+        var output = model.Graph.AddOutput("output", OnnxTensorType.Create<T>([2, 2]));
+        model.Graph.AddNode(new Onnxify.BitShift("bitshift_node", new Onnxify.BitShiftInputOutputOptions
+        {
+            X = new OnnxEdge(left.Name),
+            Y = new OnnxEdge(right.Name),
+            Z = new OnnxEdge(output.Name),
+            Direction = direction,
+        }));
+
+        var imported = Compiler.CreateTreeFromOnnx(model);
+        Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
+        var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations));
+        Assert.Equal("BitShift", operation.Descriptor.Name);
+        Assert.Equal(CompilerOperationCapability.ImportOnly, operation.Descriptor.Capability);
+        var emitted = Compiler.GenerateOnnx(imported.Value);
+        Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+        Assert.Equal(direction, Assert.Single(emitted.Value!.Graph.Nodes).Attributes
+            .Single(static attribute => attribute.Name == "direction").GetValue());
+        var generated = Compiler.GenerateSourceCode(imported.Value);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        Assert.Contains(direction == "LEFT" ? "torch.bitwise_left_shift" : "torch.bitwise_right_shift", generated.SourceCode(), StringComparison.Ordinal);
+        var compilation = CSharpCompilation.Create(
+            $"Onnxify.BitShift{typeof(T).Name}{Guid.NewGuid():N}",
+            [CSharpSyntaxTree.ParseText(generated.SourceCode())],
+            CompilationReferences(),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var assemblyBytes = new MemoryStream();
+        var emit = compilation.Emit(assemblyBytes);
+        Assert.True(emit.Success, string.Join(Environment.NewLine, emit.Diagnostics.Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)));
+
+        var expected = new[]
+        {
+            applyShift(leftValues[0], rightValues[0]), applyShift(leftValues[0], rightValues[1]),
+            applyShift(leftValues[1], rightValues[0]), applyShift(leftValues[1], rightValues[1]),
+        };
+        Assert.Equal(expected, ExecuteOnnxIntegerBitwise(model, leftValues, rightValues));
+        Assert.Equal(expected, ExecuteOnnxIntegerBitwise(emitted.Value, leftValues, rightValues));
+    }
+
+    [Theory]
+    [InlineData("Int8")]
+    [InlineData("Int16")]
+    [InlineData("Int32")]
+    [InlineData("Int64")]
+    [InlineData("UInt16")]
+    [InlineData("Float16")]
+    [InlineData("Float32")]
+    [InlineData("Float64")]
+    [InlineData("Boolean")]
+    public void BitShiftRejectsUnsupportedOnnxRuntimeCpuInputTypes(string elementTypeName)
     {
         // Runtime type support: third_party/onnxruntime/onnxruntime/core/providers/cpu/math/element_wise_ops.cc (BitShift kernel registrations).
+        var tensorType = elementTypeName switch
+        {
+            "Int8" => OnnxTensorType.Create<sbyte>([2]),
+            "Int16" => OnnxTensorType.Create<short>([2]),
+            "Int32" => OnnxTensorType.Create<int>([2]),
+            "Int64" => OnnxTensorType.Create<long>([2]),
+            "UInt16" => OnnxTensorType.Create<ushort>([2]),
+            "Float16" => OnnxTensorType.Create<Half>([2]),
+            "Float32" => OnnxTensorType.Create<float>([2]),
+            "Float64" => OnnxTensorType.Create<double>([2]),
+            "Boolean" => OnnxTensorType.Create<bool>([2]),
+            _ => throw new ArgumentOutOfRangeException(nameof(elementTypeName)),
+        };
         var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 18 });
-        var left = model.Graph.AddInput("left", OnnxTensorType.Create<int>([2]));
-        var right = model.Graph.AddInput("right", OnnxTensorType.Create<int>([2]));
-        var output = model.Graph.AddOutput("output", OnnxTensorType.Create<int>([2]));
-        model.Graph.AddNode(new OnnxNode(
-            "bitshift_node",
-            "BitShift",
-            string.Empty,
-            string.Empty,
-            [new OnnxEdge(left.Name), new OnnxEdge(right.Name)],
-            [new OnnxEdge(output.Name)],
-            [new OnnxAttribute<string>("direction", "LEFT")]));
+        var left = model.Graph.AddInput("left", tensorType);
+        var right = model.Graph.AddInput("right", tensorType);
+        var output = model.Graph.AddOutput("output", tensorType);
+        model.Graph.AddNode(new Onnxify.BitShift("bitshift_node", new Onnxify.BitShiftInputOutputOptions
+        {
+            X = new OnnxEdge(left.Name),
+            Y = new OnnxEdge(right.Name),
+            Z = new OnnxEdge(output.Name),
+            Direction = "LEFT",
+        }));
 
         var imported = Compiler.CreateTreeFromOnnx(model);
 
@@ -6409,10 +7133,18 @@ public sealed class ArithmeticCompilerTests
         var input = model.Graph.AddInput("input", OnnxTensorType.Create<float>(shape));
         var casted = model.Graph.AddValue("casted", new OnnxTensorType(targetClrType, OnnxTensorShape.Create(shape), string.Empty));
         var output = model.Graph.AddOutput("output", OnnxTensorType.Create<double>(shape));
-        model.Graph.AddNode(new OnnxNode("cast_to_target", "Cast", string.Empty, string.Empty,
-            [new OnnxEdge(input.Name)], [new OnnxEdge(casted.Name)], [new OnnxAttribute<long>("to", targetType)]));
-        model.Graph.AddNode(new OnnxNode("cast_to_double", "Cast", string.Empty, string.Empty,
-            [new OnnxEdge(casted.Name)], [new OnnxEdge(output.Name)], [new OnnxAttribute<long>("to", 11L)]));
+        model.Graph.AddNode(new Onnxify.Cast("cast_to_target", new Onnxify.CastInputOutputOptions
+        {
+            Input = new OnnxEdge(input.Name),
+            To = targetType,
+            Output = new OnnxEdge(casted.Name),
+        }));
+        model.Graph.AddNode(new Onnxify.Cast("cast_to_double", new Onnxify.CastInputOutputOptions
+        {
+            Input = new OnnxEdge(casted.Name),
+            To = 11,
+            Output = new OnnxEdge(output.Name),
+        }));
 
         var path = Path.Combine(Path.GetTempPath(), $"onnxify-cast-roundtrip-{Guid.NewGuid():N}.onnx");
         try

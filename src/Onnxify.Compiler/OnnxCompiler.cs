@@ -1046,7 +1046,9 @@ internal static class OnnxCompilerFrontend
 
             if (hasMapping
                 && typedMapping is not null
-                && typedMapping.ValidateOnnxNode(operation.Node, knownTypes) is { } validationMessage)
+                && typedMapping.ValidateOnnxNode(
+                    typedMapping.GetNodeForAnalysis(operation.Node),
+                    knownTypes) is { } validationMessage)
             {
                 diagnostics.Add(new CompilerDiagnostic(
                     code: CompilerDiagnosticCodes.Unsupported,
@@ -1849,6 +1851,14 @@ internal static class OnnxCompilerBackend
         string? caller
     )
     {
+        if (operation.Node.GetType() == typeof(OnnxNode)
+            && operation.Descriptor.Capability != CompilerOperationCapability.Unsupported
+            && (operation.Node.Domain is "" or "ai.onnx"))
+        {
+            graph.AddNode(operation.Node);
+            return;
+        }
+
         var hasMapping = CompilerOperatorRegistry.TryGetOnnx(operation.Node, out var compilerOperator);
         if (operation.Descriptor.Capability == CompilerOperationCapability.Unsupported)
         {

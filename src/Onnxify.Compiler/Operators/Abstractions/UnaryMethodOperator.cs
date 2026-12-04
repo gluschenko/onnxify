@@ -22,11 +22,12 @@ internal abstract class UnaryMethodOperator<TNode>(
             return baseError;
         }
 
-        return ValidateKnownInputElementTypes(
+        var inputTypeError = ValidateKnownInputElementTypes(
             node,
             knownTypes,
             supportedInputTypes,
             "the ONNX Runtime CPU kernel and TorchLib converter intersection does not include this type.");
+        return inputTypeError ?? ValidateOutputElementType(node, knownTypes, OutputElementType);
     }
 }
 

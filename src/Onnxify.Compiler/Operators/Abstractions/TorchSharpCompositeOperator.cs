@@ -267,6 +267,6 @@ internal abstract class TorchSharpCompositeOperator : CompilerOperator
             firstInputType ??= tensorType.ElementType;
         }
 
-        return null;
+        return ValidateOutputElementType(node, knownTypes, OutputElementType ?? firstInputType);
     }
 }

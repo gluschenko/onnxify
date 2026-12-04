@@ -1,4 +1,4 @@
-﻿using Onnxify;
+using Onnxify;
 using Onnxify.Compiler;
 using Onnxify.ModelGenerator;
 using Onnxify.TorchSharp;
@@ -266,8 +266,12 @@ public sealed class CompilerBoundaryTests
 
         Assert.Throws<ArgumentException>(() => builder.AddInput(new CompilerValue("input", type)));
         Assert.Throws<ArgumentException>(() => builder.AddOperation(new CompilerOnnxStep(
-            new OnnxNode("add", "Add", string.Empty, string.Empty,
-                [new OnnxEdge("missing")], [new OnnxEdge("input")], []),
+            new Onnxify.Add("add", new Onnxify.AddInputOutputOptions
+            {
+                A = new OnnxEdge("missing"),
+                B = new OnnxEdge("input"),
+                C = new OnnxEdge("input"),
+            }),
             new CompilerOperatorDescriptor("Add", capability: CompilerOperationCapability.Bidirectional),
             name: "add")));
     }
@@ -332,8 +336,12 @@ public sealed class CompilerBoundaryTests
                 new CompilerReturnStatement(new CompilerReferenceExpression("block_input")),
             ])));
         builder.AddOperation(new CompilerOnnxStep(
-            new OnnxNode("add", "Add", string.Empty, string.Empty,
-                [new OnnxEdge("input"), new OnnxEdge("weights")], [new OnnxEdge("hidden")], []),
+            new Onnxify.Add("add", new Onnxify.AddInputOutputOptions
+            {
+                A = new OnnxEdge("input"),
+                B = new OnnxEdge("weights"),
+                C = new OnnxEdge("hidden"),
+            }),
             new CompilerOperatorDescriptor(
                 "Add",
                 capability: CompilerOperationCapability.Bidirectional,

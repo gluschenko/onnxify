@@ -48,6 +48,7 @@ internal sealed class IsFiniteOperator() : TorchSharpCompositeOperator("IsFinite
 
     public override void PrintOnnx(OnnxGraph graph, CompilerOnnxStep operation)
     {
+
         var isInf = new Onnxify.IsInf($"{operation.Name}__isinf", new Onnxify.IsInfInputOutputOptions
         {
             X = Input(operation),

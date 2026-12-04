@@ -80,6 +80,18 @@ For OXY-019 and subtasks OXY-020—OXY-027, read the relevant dedicated pages be
 - Keep placeholder or future-facing projects small unless the user explicitly asks to expand them.
 - Prefer focused, repo-consistent edits over broad reorganizations. This repo is still evolving.
 
+## Typed ONNX Nodes By Default
+
+- Prefer the generated `Onnxify.<Operator>` node for an ONNX operator when the generated representation preserves the exact schema form required by the model's imported opset. Construct it through its generated input/output options; in the compiler, use `CompilerOperator<TNode>` and register schema reconstruction in `CompilerTypedNodeFactory`.
+- Keep `CompilerTypedNodeFactory.Create<TNode>` typed. Do not add a generic `OnnxNode` fallback or optional operator-name/domain arguments to make an untyped node fit the typed factory.
+- Do not declare a standard operator's `NodeType` as `typeof(OnnxNode)` when Onnxify generates its type. Generated node classes inherit from `OnnxNode`; check exact runtime type or the generated type rather than treating the base class as the operator representation.
+- Before a typed-node migration, inspect the operator's ONNX schema history and the model's imported opset. Generated classes may model a latest or union schema; typed construction can add defaults, change input counts, or convert a legacy attribute into a newer input form.
+- Check known transitions such as Cast-24 (adds `round_mode`; `to` remains an attribute), Clip-11 (bounds attributes to inputs), Reshape-14 (`allowzero`), Shape-15 (`start`/`end`), and Squeeze/Unsqueeze/ReduceSum-13 (axes attribute to input).
+- Preserve opset-aware compatibility branches and legacy attributes. If typed projection changes or cannot represent the imported node's exact wire structure, keep that raw node as the operation's single stored node and re-emit it unchanged; create a typed projection only transiently for compiler-side interpretation. Do not store a second `OriginalNode` beside the typed node. Do not delete a compatibility branch or generic-node fallback solely to reduce `OnnxNode` usage; retire it only after round-trip coverage proves the behavior for all affected opset forms.
+- Before directly constructing `OnnxNode`, check whether the generated schema can represent the operator and its attributes. If the type is missing, inspect and update the source-generator schema inputs when appropriate.
+- Direct `OnnxNode` construction is an exceptional escape hatch for cases with no generated representation, such as a compiler-owned custom-domain identity that must preserve its operator name for round-trip recognition, or an imported schema form that generated construction would rewrite. Isolate the exception, document why typed emission changes the wire form, and add focused coverage for the preserved semantics.
+- A generic node received while importing a model is not by itself a reason to create another generic node. First compare the typed projection's inputs, outputs, attributes, defaults, and metadata with the imported node. Keep the raw form when any difference would affect opset compatibility or semantics.
+
 ## Ownership Rules
 
 - Put library semantics in `src/Onnxify` and `src/Onnxify.TorchSharp`, not in docs-only or sample-only projects.

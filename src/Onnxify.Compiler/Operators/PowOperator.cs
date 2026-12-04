@@ -5,8 +5,58 @@ namespace Onnxify.Compiler.Operators;
 [CompilerTorchOperator("aten::pow.Tensor_Tensor")]
 [CompilerTorchOperator("aten::pow.Tensor_Scalar")]
 [CompilerTorchOperator("aten::pow.Scalar")]
+[CompilerTorchOperator("_operator::pow")]
 internal sealed class PowOperator() : BinaryOperator<Onnxify.Pow>("Pow", "pow", true)
 {
+    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    {
+        IReadOnlyList<CompilerExpression> operands = expression switch
+        {
+            CompilerBinaryExpression binary => [binary.Left, binary.Right],
+            CompilerInvocationExpression invocation => (context.Receiver is null
+                    ? Array.Empty<CompilerExpression>()
+                    : [context.Receiver])
+                .Concat(invocation.Arguments)
+                .ToArray(),
+            _ => [],
+        };
+
+        if (operands.Count == 2
+            && operands[0] is CompilerReferenceExpression baseReference
+            && operands[1] is CompilerLiteralExpression { Literal: CompilerFloatingPointLiteral }
+            && context.Inputs.FirstOrDefault(input => string.Equals(input.Name, baseReference.Name, StringComparison.Ordinal))?.Type
+                is CompilerTensorType { ElementType: CompilerElementType.Int32 or CompilerElementType.Int64 } baseType)
+        {
+            if (context.Outputs[0].Type is CompilerTensorType outputType
+                && outputType.ElementType != CompilerElementType.Float32)
+            {
+                throw context.Unsupported(expression, "TorchSharp Pow with an integer tensor base and floating scalar exponent must produce Float32.");
+            }
+
+            if (!context.TryAddScalarInitializer(this, 1, operands[1], out var exponent, CompilerElementType.Float32))
+            {
+                throw context.Unsupported(operands[1], "TorchSharp Pow floating scalar exponent must be a compile-time literal.");
+            }
+
+            var castBaseName = $"__pow_float_base_{expression.Span?.Start ?? 0}";
+            var castBase = new CompilerValueReference(castBaseName);
+            context.Builder.AddIntermediateValue(new CompilerValue(
+                castBaseName,
+                new CompilerTensorType(CompilerElementType.Float32, baseType.Dimensions),
+                expression.Span));
+            context.Builder.AddOperation(new CastOperator().CreateNode(
+                $"__pow_cast_base_{expression.Span?.Start ?? 0}",
+                [new CompilerValueReference(baseReference.Name)],
+                [castBase],
+                [new CompilerAttribute("to", new CompilerSignedIntegerLiteral(CompilerElementType.Int64, 1))],
+                expression.Span));
+            context.AddOperation(this, [castBase, exponent], span: expression.Span);
+            return true;
+        }
+
+        return base.TryScanTorchSharp(context, expression);
+    }
+
     public override string? ValidateOnnxNode(OnnxNode node, IReadOnlyDictionary<string, CompilerType> knownTypes)
     {
         var broadcastError = base.ValidateOnnxNode(node, knownTypes);

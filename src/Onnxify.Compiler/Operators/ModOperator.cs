@@ -5,6 +5,7 @@ namespace Onnxify.Compiler.Operators;
 [CompilerTorchOperator("aten::remainder.Tensor")]
 [CompilerTorchOperator("aten::remainder.Scalar")]
 [CompilerTorchOperator("aten::remainder.Scalar_Tensor")]
+[CompilerTorchOperator("_operator::mod")]
 internal sealed class ModOperator() : BinaryMethodOperator<Onnxify.Mod>("Mod", "remainder")
 {
     private static readonly IReadOnlyCollection<CompilerElementType> SUPPORTED_REMAINDER_TYPES =
@@ -44,11 +45,13 @@ internal sealed class ModOperator() : BinaryMethodOperator<Onnxify.Mod>("Mod", "
             knownTypes,
             SUPPORTED_REMAINDER_TYPES,
             "the TorchLib remainder decomposition and ONNX Runtime CPU Mod kernel intersection does not include this type.");
-        return inputTypeError ?? ValidateBroadcast(node, knownTypes);
+        var broadcastError = inputTypeError ?? ValidateBroadcast(node, knownTypes);
+        return broadcastError ?? ValidateOutputElementType(node, knownTypes);
     }
 
     public override void PrintOnnx(OnnxGraph graph, CompilerOnnxStep operation)
     {
+
         if (operation.Node is not Onnxify.Mod mod || mod.Fmod == 1)
         {
             throw Unsupported(operation.Span, "TorchSharp remainder export requires ONNX Mod with fmod=0 semantics.");
