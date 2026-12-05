@@ -7,16 +7,19 @@ internal sealed class OnnxOperatorSchemaResolver
     private readonly Dictionary<OperatorKey, SortedDictionary<int, OnnxBundledOperatorSchema>> _historicalSchemas;
     private readonly Dictionary<OperatorKey, OnnxBundledOperatorSchema> _latestSchemas;
     private readonly Dictionary<OperatorKey, int> _currentStructuralCompatibility;
+    private readonly Dictionary<OperatorKey, HashSet<int>> _wireCompatibleHistoricalSchemas;
 
     private OnnxOperatorSchemaResolver(
         Dictionary<OperatorKey, SortedDictionary<int, OnnxBundledOperatorSchema>> historicalSchemas,
         Dictionary<OperatorKey, OnnxBundledOperatorSchema> latestSchemas,
-        Dictionary<OperatorKey, int> currentStructuralCompatibility
+        Dictionary<OperatorKey, int> currentStructuralCompatibility,
+        Dictionary<OperatorKey, HashSet<int>> wireCompatibleHistoricalSchemas
     )
     {
         _historicalSchemas = historicalSchemas;
         _latestSchemas = latestSchemas;
         _currentStructuralCompatibility = currentStructuralCompatibility;
+        _wireCompatibleHistoricalSchemas = wireCompatibleHistoricalSchemas;
     }
 
     public static OnnxOperatorSchemaResolver Instance => _instance.Value;
@@ -91,6 +94,37 @@ internal sealed class OnnxOperatorSchemaResolver
         return false;
     }
 
+    public bool IsNodeStructureCompatible(
+        string domain,
+        string opType,
+        long opset,
+        IEnumerable<string> attributeNames
+    )
+    {
+        if (IsCurrentStructureCompatible(domain, opType, opset))
+        {
+            return true;
+        }
+
+        var key = new OperatorKey(domain, opType);
+        if (!_wireCompatibleHistoricalSchemas.TryGetValue(key, out var compatibleVersions))
+        {
+            return false;
+        }
+
+        var resolution = Resolve(domain, opType, opset);
+        if (resolution.Status != OnnxSchemaResolutionStatus.Exact
+            || resolution.Schema is not { } historicalSchema
+            || !compatibleVersions.Contains(historicalSchema.SinceVersion))
+        {
+            return false;
+        }
+
+        var attributes = attributeNames.ToHashSet(StringComparer.Ordinal);
+        return historicalSchema.KnownAttributes.IsSupersetOf(attributes)
+            && historicalSchema.RequiredAttributes.IsSubsetOf(attributes);
+    }
+
     public bool TryGetCurrentStructuralCompatibilityMinimumVersion(
         string domain,
         string opType,
@@ -119,11 +153,17 @@ internal sealed class OnnxOperatorSchemaResolver
         var historicalSchemas = new Dictionary<OperatorKey, SortedDictionary<int, OnnxBundledOperatorSchema>>();
         var latestSchemas = new Dictionary<OperatorKey, OnnxBundledOperatorSchema>();
         var currentStructuralCompatibility = new Dictionary<OperatorKey, int>();
+        var wireCompatibleHistoricalSchemas = new Dictionary<OperatorKey, HashSet<int>>();
 
         OnnxGeneratedCompatibilityMetadata.PopulateHistoricalSchemas(historicalSchemas);
         OnnxGeneratedCompatibilityMetadata.PopulateLatestSchemas(latestSchemas);
         OnnxGeneratedCompatibilityMetadata.PopulateCurrentStructuralCompatibility(currentStructuralCompatibility);
+        OnnxGeneratedCompatibilityMetadata.PopulateWireCompatibleHistoricalSchemas(wireCompatibleHistoricalSchemas);
 
-        return new OnnxOperatorSchemaResolver(historicalSchemas, latestSchemas, currentStructuralCompatibility);
+        return new OnnxOperatorSchemaResolver(
+            historicalSchemas,
+            latestSchemas,
+            currentStructuralCompatibility,
+            wireCompatibleHistoricalSchemas);
     }
 }

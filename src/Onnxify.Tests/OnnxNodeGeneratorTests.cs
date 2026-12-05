@@ -202,6 +202,13 @@ public class OnnxNodeGeneratorTests
         Assert.Equal(4, structuralCompatibility[("", "Concat")]);
         Assert.Equal(18, structuralCompatibility[("", "Split")]);
         Assert.Equal(23, structuralCompatibility[("", "QuantizeLinear")]);
+
+        var wireCompatibleVersions = OnnxCompatibilityMetadataGenerator.GetWireCompatibleHistoricalSchemaVersions(root.Operators);
+        Assert.Contains(23, wireCompatibleVersions[("", "Cast")]);
+        Assert.Contains(13, wireCompatibleVersions[("", "Reshape")]);
+        Assert.Contains(13, wireCompatibleVersions[("", "Shape")]);
+        Assert.DoesNotContain(10, wireCompatibleVersions[("", "Clip")]);
+        Assert.DoesNotContain(12, wireCompatibleVersions[("", "Squeeze")]);
     }
 
     [Fact]
