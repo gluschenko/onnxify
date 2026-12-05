@@ -36,7 +36,10 @@ public sealed class MatrixMultiplicationCompilerTests
         AssertClose(expected, ExecuteGenerated(generated, leftValues, leftShape, rightValues, rightShape, model));
 
         var torchSource = $"public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor left, global::TorchSharp.torch.Tensor right) {{ return left.{methodName}(right); }}";
-        var sourceTree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(torchSource));
+        var sourceTree = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(
+            torchSource,
+            CompilerTestSource.Float32("left"),
+            CompilerTestSource.Float32("right")));
         Assert.True(sourceTree.IsSuccess, FormatDiagnostics(sourceTree.Diagnostics));
         var torchOperation = Assert.IsType<CompilerOnnxStep>(Assert.Single(sourceTree.Value!.Operations));
         Assert.Equal(onnxOperation.Descriptor, torchOperation.Descriptor);
@@ -52,7 +55,11 @@ public sealed class MatrixMultiplicationCompilerTests
         // TorchLib upstream: third_party/onnxscript/tests/function_libs/torch_lib/ops_test_data.py (aten_addmm).
         // ONNX Runtime upstream: third_party/onnxruntime/onnxruntime/test/providers/cpu/math/gemm_test.cc (GemmOpTest.GemmTransB_1, GemmOpTest.GemmAlpha, GemmOpTest.GemmBeta).
         const string source = "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor bias, global::TorchSharp.torch.Tensor input, global::TorchSharp.torch.Tensor weight) { return torch.addmm(bias, input, weight, alpha: 0.5f, beta: 2f); }";
-        var sourceTree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var sourceTree = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(
+            source,
+            CompilerTestSource.Float32("bias"),
+            CompilerTestSource.Float32("input"),
+            CompilerTestSource.Float32("weight")));
         Assert.True(sourceTree.IsSuccess, FormatDiagnostics(sourceTree.Diagnostics));
         var torchOperation = Assert.IsType<CompilerOnnxStep>(Assert.Single(sourceTree.Value!.Operations));
         Assert.Equal("Gemm", torchOperation.Descriptor.Name);
@@ -90,7 +97,11 @@ public sealed class MatrixMultiplicationCompilerTests
     public void FunctionalLinearMapsToGemmWithTransposedWeightAndOptionalBias()
     {
         const string source = "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input, global::TorchSharp.torch.Tensor weight, global::TorchSharp.torch.Tensor bias) { return torch.nn.functional.linear(input, weight, bias); }";
-        var result = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var result = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(
+            source,
+            CompilerTestSource.Float32("input"),
+            CompilerTestSource.Float32("weight"),
+            CompilerTestSource.Float32("bias")));
         Assert.True(result.IsSuccess, FormatDiagnostics(result.Diagnostics));
         var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(result.Value!.Operations));
         Assert.Equal("Gemm", operation.Descriptor.Name);
@@ -116,7 +127,10 @@ public sealed class MatrixMultiplicationCompilerTests
     public void FunctionalLinearSupportsMissingBias()
     {
         const string source = "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input, global::TorchSharp.torch.Tensor weight) { return torch.nn.functional.linear(input, weight); }";
-        var tree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var tree = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(
+            source,
+            CompilerTestSource.Float32("input"),
+            CompilerTestSource.Float32("weight")));
         Assert.True(tree.IsSuccess, FormatDiagnostics(tree.Diagnostics));
         var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(tree.Value!.Operations));
         Assert.Equal("Gemm", operation.Descriptor.Name);
@@ -170,7 +184,10 @@ public sealed class MatrixMultiplicationCompilerTests
     public void StaticTorchMatMulCallUsesTheSharedMapping()
     {
         const string source = "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor left, global::TorchSharp.torch.Tensor right) { return torch.matmul(left, right); }";
-        var result = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var result = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(
+            source,
+            CompilerTestSource.Float32("left"),
+            CompilerTestSource.Float32("right")));
         Assert.True(result.IsSuccess, FormatDiagnostics(result.Diagnostics));
         var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(result.Value!.Operations));
         Assert.Equal("MatMul", operation.Descriptor.Name);

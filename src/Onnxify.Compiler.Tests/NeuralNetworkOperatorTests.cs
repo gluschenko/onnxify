@@ -14,7 +14,12 @@ public sealed class NeuralNetworkOperatorTests
     public void LstmScansCanonicalCompilerTorchSharpFormAndMatchesOnnxRuntime()
     {
         const string source = "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input, global::TorchSharp.torch.Tensor weights, global::TorchSharp.torch.Tensor recurrent, global::TorchSharp.torch.Tensor bias) { return torch.nn.functional.lstm(input, weights, recurrent, bias, 5L, \"bidirectional\", 0L); }";
-        var imported = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var imported = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(
+            source,
+            CompilerTestSource.Float32("input"),
+            CompilerTestSource.Float32("weights"),
+            CompilerTestSource.Float32("recurrent"),
+            CompilerTestSource.Float32("bias")));
 
         Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
         var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations));
@@ -102,7 +107,9 @@ public sealed class NeuralNetworkOperatorTests
     {
         // Runtime semantics: third_party/onnxruntime/onnxruntime/test/providers/cpu/math/clip_test.cc (Clip).
         var source = $"public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) {{ return {expression}; }}";
-        var imported = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var imported = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(
+            source,
+            CompilerTestSource.Float32("input")));
 
         Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
         var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations));
@@ -132,7 +139,9 @@ public sealed class NeuralNetworkOperatorTests
         // Torch converter: third_party/onnxscript/onnxscript/function_libs/torch_lib/ops/nn.py::aten_hardtanh.
         // Runtime semantics: third_party/onnxruntime/onnxruntime/test/providers/cpu/math/clip_test.cc (Clip).
         var source = $"public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) {{ return {expression}; }}";
-        var imported = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var imported = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(
+            source,
+            CompilerTestSource.Float32("input")));
 
         Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
         var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations));
@@ -187,7 +196,9 @@ public sealed class NeuralNetworkOperatorTests
         // TorchLib cases: third_party/onnxscript/onnxscript/function_libs/torch_lib/ops/core.py::aten_clamp_min/aten_clamp_max.
         // ONNX Runtime: third_party/onnxruntime/onnxruntime/test/providers/cpu/math/clip_test.cc.
         var source = $"public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) {{ return {expression}; }}";
-        var imported = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var imported = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(
+            source,
+            CompilerTestSource.Float32("input")));
         Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
         var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations));
         Assert.IsType<Clip>(operation.Node);
@@ -214,7 +225,7 @@ public sealed class NeuralNetworkOperatorTests
         // TorchLib case: third_party/onnxscript/onnxscript/function_libs/torch_lib/ops/core.py::aten_clamp_tensor.
         // ONNX Runtime cases: third_party/onnxruntime/onnxruntime/test/providers/cpu/math/element_wise_ops_test.cc (Max/Min).
         const string source = "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input, global::TorchSharp.torch.Tensor minimum, global::TorchSharp.torch.Tensor maximum) { return input.clamp(minimum, maximum); }";
-        var imported = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var imported = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithFloat32TensorInputs(source));
         Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
         Assert.Equal(["Max", "Min"], imported.Value!.Operations
             .Cast<CompilerOnnxStep>()
@@ -265,7 +276,10 @@ public sealed class NeuralNetworkOperatorTests
     public void ClampMinMaxTensorFormsUsePointwiseMappings(string expression, string expectedOperator)
     {
         var source = $"public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input, global::TorchSharp.torch.Tensor bound) {{ return {expression}; }}";
-        var imported = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var imported = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(
+            source,
+            CompilerTestSource.Float32("input"),
+            CompilerTestSource.Float32("bound")));
         Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
         Assert.Equal(expectedOperator, Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations)).Descriptor.Name);
 
@@ -309,7 +323,7 @@ public sealed class NeuralNetworkOperatorTests
         // Torch converter case: third_party/onnxscript/tests/function_libs/torch_lib/ops_test_data.py (aten_conv2d).
         // Runtime semantics: third_party/onnxruntime/onnxruntime/test/providers/cpu/nn/conv_op_test.cc (Conv2D_1).
         const string source = "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input, global::TorchSharp.torch.Tensor weight, global::TorchSharp.torch.Tensor bias) { return torch.nn.functional.conv2d(input, weight, bias, new long[] { 1L, 1L }, new long[] { 0L, 0L }, new long[] { 1L, 1L }, 1L); }";
-        var imported = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var imported = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithFloat32TensorInputs(source));
 
         Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
         var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations));
@@ -374,7 +388,9 @@ public sealed class NeuralNetworkOperatorTests
         // Torch converter case: third_party/onnxscript/tests/function_libs/torch_lib/ops_test_data.py (aten_adaptive_avg_pool2d).
         // Runtime semantics: third_party/onnxruntime/onnxruntime/test/providers/cpu/nn/pool_op_test.cc (GlobalAveragePool).
         const string source = "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) { return torch.nn.functional.adaptive_avg_pool2d(input, new long[] { 1L, 1L }); }";
-        var imported = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var imported = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(
+            source,
+            CompilerTestSource.Float32("input")));
 
         Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
         var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations));

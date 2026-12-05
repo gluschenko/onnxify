@@ -80,6 +80,13 @@ internal abstract class BinaryOperator<TNode> : BroadcastOperator<TNode>
             return false;
         }
 
+        // Do not create Boolean scalar initializers until the expression is known
+        // to be Boolean. This path is also tried before numeric Add/Sub lowering.
+        if (!operands.Any(operand => TryGetKnownBooleanTensorReference(context, operand, out _)))
+        {
+            return false;
+        }
+
         var references = new List<CompilerValueReference>(2);
         var hasBooleanTensor = false;
         for (var index = 0; index < operands.Count; index++)

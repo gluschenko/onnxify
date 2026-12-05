@@ -103,7 +103,7 @@ public sealed class OpsetCompatibilityTests
             var emittedOpset = Assert.Single(emittedModel.OpsetImport, static opset => opset.Domain.Length == 0);
             Assert.Equal(testCase.Opset, emittedOpset.Version);
             var emittedNode = Assert.Single(emittedModel.Graph.Nodes);
-            Assert.Equal(typeof(OnnxNode), emittedNode.GetType());
+            Assert.Equal(testCase.OpType == "Cast" ? typeof(Onnxify.Cast) : typeof(OnnxNode), emittedNode.GetType());
             Assert.Equal(typeof(OnnxNode), original.Graph.Nodes.Single().GetType());
             Assert.Equal(testCase.OpType, importedNode.OpType);
             Assert.Equal(original.Graph.Nodes.Single().Name, emittedNode.Name);

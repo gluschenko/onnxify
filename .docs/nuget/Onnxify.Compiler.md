@@ -93,6 +93,59 @@ if (tree.IsSuccess)
 }
 ```
 
+When importing source text, declare tensor contracts with class-level `ModuleInput` and
+`ModuleOutput` attributes from `Onnxify.TorchSharp`. The compiler reads these attributes from the
+syntax tree, so this path does not need a separate input/output descriptor argument. For compiled
+modules, `TorchSharpCompilerAdapter` reads the same attributes through reflection. C# source emitted
+by the compiler also includes them for tensor values with a supported TorchSharp scalar type.
+
+```csharp
+using Onnxify.TorchSharp;
+using TorchSharp;
+using static TorchSharp.torch;
+using static TorchSharp.torch.nn;
+
+[ModuleInput("input", torch.ScalarType.Float32, "batch", 3, 96, 96)]
+[ModuleOutput("output", torch.ScalarType.Float32, "batch", 10)]
+public sealed class MiniMobileNet : Module<Tensor, Tensor>
+{
+    private readonly Module<Tensor, Tensor> _features;
+    private readonly Module<Tensor, Tensor> _classifier;
+
+    public MiniMobileNet() : base(nameof(MiniMobileNet))
+    {
+        _features = Sequential(
+            ("stem",
+                Sequential(
+                    ("conv", Conv2d(3, 16, kernel_size: 3, stride: 2, padding: 1)),
+                    ("bn", BatchNorm2d(16)),
+                    ("relu6", ReLU6())
+                )
+            ),
+            ("depthwise1",
+                Sequential(
+                    ("conv", Conv2d(16, 16, kernel_size: 3, padding: 1, groups: 16)),
+                    ("bn", BatchNorm2d(16)),
+                    ("relu6", ReLU6())
+                )
+            ),
+            ("pointwise1", Conv2d(16, 32, kernel_size: 1)),
+            ("depthwise2", Conv2d(32, 32, kernel_size: 3, stride: 2, padding: 1, groups: 32)),
+            ("pointwise2", Conv2d(32, 64, kernel_size: 1)),
+            ("pool", AdaptiveAvgPool2d(1)),
+            ("flatten", Flatten())
+        );
+        _classifier = Linear(64, 10);
+        RegisterComponents();
+    }
+
+    public override Tensor forward(Tensor input)
+    {
+        return _classifier.forward(_features.forward(input));
+    }
+}
+```
+
 The OXY-023 backend emits TorchSharp module code, including ordered declarations, assignments,
 returns, arrays, tuples, indexers, static `if`/`foreach`, helper blocks, and reusable module calls.
 `GenerateCSharp` returns a file bundle. Select `CompilerWeightStorageKind.Onnx` to make generated
@@ -100,7 +153,8 @@ modules load initializer weights by name from the original ONNX file, or `Safete
 receive a typed `.safetensors` artifact. Generated modules with weights take the chosen weights file
 path in their constructor and validate names, dtypes, and shapes. Generated C# never embeds weight
 values. ONNX mode requires the `Onnxify` runtime package; Safetensors mode requires both `Onnxify`
-and `Onnxify.Safetensors`, in addition to TorchSharp.
+and `Onnxify.Safetensors`, in addition to TorchSharp. Generated tensor contract attributes also
+require the `Onnxify.TorchSharp` package.
 
 The dependency direction is intentionally one-way:
 

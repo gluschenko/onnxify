@@ -19,16 +19,6 @@ internal sealed class CastOperator() : UnaryOperator<Onnxify.Cast>("Cast", "to_t
             return $"ONNX Cast target element type '{cast.To}' is not supported by TorchSharp ScalarType.";
         }
 
-        if (cast.RoundMode is not null
-            && !(string.Equals(cast.RoundMode, "up", StringComparison.Ordinal)
-                && node.Inputs.Count > 0
-                && knownTypes.TryGetValue(node.Inputs[0].Name, out var inputType)
-                && inputType is CompilerTensorType inputTensorType
-                && IsInteger(inputTensorType.ElementType)))
-        {
-            return $"ONNX Cast round_mode='{cast.RoundMode}' is unsupported because TorchSharp Tensor.to_type does not expose that rounding mode.";
-        }
-
         if (cast.Saturate is not (null or 1))
         {
             return $"ONNX Cast saturate='{cast.Saturate}' is unsupported; only the default saturating behavior is supported.";
@@ -50,6 +40,34 @@ internal sealed class CastOperator() : UnaryOperator<Onnxify.Cast>("Cast", "to_t
         };
 
         return ValidateOutputElementType(node, knownTypes, outputElementType);
+    }
+
+    internal override void PrintOnnx(
+        OnnxGraph graph,
+        CompilerOnnxStep operation,
+        long? standardOnnxOpsetVersion
+    )
+    {
+        if (operation.Node is not Onnxify.Cast cast || standardOnnxOpsetVersion is not < 24)
+        {
+            base.PrintOnnx(graph, operation);
+            return;
+        }
+
+        // Cast-24 added round_mode. Omit it when emitting to an older standard opset.
+        var legacyCast = new Onnxify.Cast(
+            cast.Name,
+            new CastInputOutputOptions
+            {
+                Input = cast.Inputs[0],
+                Output = cast.Outputs[0],
+                To = cast.To,
+                Saturate = cast.Saturate,
+                RoundMode = null,
+            });
+        legacyCast.Domain = cast.Domain;
+        legacyCast.DocString = cast.DocString;
+        graph.AddNode(legacyCast);
     }
 
     private static bool IsTorchSharpTarget(long typeCode)

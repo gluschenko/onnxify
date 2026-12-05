@@ -45,7 +45,29 @@ internal sealed class ReduceSumOperator : CompilerOperator
             return new CompilerOnnxStep(node, Descriptor, span, name);
         }
 
-        return base.ScanOnnx(node, name, span);
+        if (node is Onnxify.ReduceSum typedNode)
+        {
+            return new CompilerOnnxStep(typedNode, Descriptor, span, name);
+        }
+
+        try
+        {
+            var typedNodeFromWireForm = CompilerTypedNodeFactory.Create<Onnxify.ReduceSum>(
+                name,
+                node.Inputs,
+                node.Outputs,
+                node.Attributes);
+            if (CompilerOnnxStep.HasSameWireForm(node, typedNodeFromWireForm))
+            {
+                return new CompilerOnnxStep(typedNodeFromWireForm, Descriptor, span, name);
+            }
+        }
+        catch (Exception)
+        {
+            // Retain the imported wire form so unsupported schema variants remain inspectable.
+        }
+
+        return new CompilerOnnxStep(node, Descriptor, span, name);
     }
 
     public override string PrintTorchSharp(CompilerOnnxStep operation)

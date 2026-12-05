@@ -140,7 +140,7 @@ public sealed class OnnxCompilerTests
         Assert.Null(result.Value);
         Assert.True(result.Diagnostics.Any(diagnostic =>
             diagnostic.Code == CompilerDiagnosticCodes.Unsupported
-            && diagnostic.Message.Contains("cannot be represented by generated node type", StringComparison.Ordinal)),
+            && diagnostic.Message.Contains("cannot be represented as generated node type", StringComparison.Ordinal)),
             string.Join(" | ", result.Diagnostics.Select(static diagnostic => diagnostic.Message)));
     }
 
@@ -307,40 +307,50 @@ public sealed class OnnxCompilerTests
     [Fact]
     public void NestedGraphAttributePreservesOuterScopeCapture()
     {
-        var nestedModel = OnnxModel.Create();
-        var nestedOutput = nestedModel.Graph.AddOutput("nested_output", OnnxTensorType.Create<float>([1]));
-        nestedModel.Graph.AddNode(
-            "nested_identity",
-            "Identity",
-            string.Empty,
-            string.Empty,
-            [new OnnxEdge("outer")],
-            [nestedOutput],
-            []);
+        static OnnxGraph CreateBranch(string outputName)
+        {
+            var branchModel = OnnxModel.Create();
+            var nestedOutput = branchModel.Graph.AddOutput(outputName, OnnxTensorType.Create<float>([1]));
+            branchModel.Graph.AddNode(
+                $"{outputName}_identity",
+                "Identity",
+                string.Empty,
+                string.Empty,
+                [new OnnxEdge("outer")],
+                [nestedOutput],
+                []);
+            return branchModel.Graph;
+        }
 
         var model = OnnxModel.Create();
         var outer = model.Graph.AddInput("outer", OnnxTensorType.Create<float>([1]));
+        var condition = model.Graph.AddInput("condition", OnnxTensorType.Create<bool>([]));
         var output = model.Graph.AddOutput("output", OnnxTensorType.Create<float>([1]));
         model.Graph.AddNode(
             "control",
             "If",
             string.Empty,
             string.Empty,
-            [outer],
+            [condition],
             [output],
-            [new OnnxAttribute<OnnxGraph>("then_branch", nestedModel.Graph)]);
+            [
+                new OnnxAttribute<OnnxGraph>("then_branch", CreateBranch("then_output")),
+                new OnnxAttribute<OnnxGraph>("else_branch", CreateBranch("else_output")),
+            ]);
 
         var imported = Compiler.CreateTreeFromOnnx(model);
 
         Assert.True(imported.IsSuccess);
         var graphLiteral = Assert.IsType<OnnxGraph>(
-            Assert.IsType<CompilerOnnxStep>(imported.Value!.Operations.Single()).Node.Attributes.Single().GetValue());
+            Assert.IsType<CompilerOnnxStep>(imported.Value!.Operations.Single()).Node.Attributes
+                .Single(attribute => attribute.Name == "then_branch").GetValue());
         Assert.Equal("outer", graphLiteral.Nodes.Single().Inputs.Single().Name);
 
         var emitted = Compiler.GenerateOnnx(imported.Value);
 
         Assert.True(emitted.IsSuccess, string.Join(" | ", emitted.Diagnostics.Select(x => x.Message)));
-        var nested = Assert.IsType<OnnxGraph>(emitted.Value!.Graph.Nodes.Single().Attributes.Single().GetValue());
+        var nested = Assert.IsType<OnnxGraph>(emitted.Value!.Graph.Nodes.Single().Attributes
+            .Single(attribute => attribute.Name == "then_branch").GetValue());
         Assert.Equal("outer", nested.Nodes.Single().Inputs.Single().Name);
     }
 

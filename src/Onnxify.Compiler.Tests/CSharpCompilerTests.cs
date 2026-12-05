@@ -9,6 +9,62 @@ namespace Onnxify.Compiler.Tests;
 public sealed class CSharpCompilerTests
 {
     [Fact]
+    public void StaticModuleTensorAttributesProvideNamedInputAndOutputContracts()
+    {
+        var source = new CSharpTorchSharpSource(
+            """
+            [global::Onnxify.TorchSharp.ModuleInput("right", global::TorchSharp.torch.ScalarType.Float64, "batch")]
+            [global::Onnxify.TorchSharp.ModuleInput("left", global::TorchSharp.torch.ScalarType.Int32, "batch")]
+            [global::Onnxify.TorchSharp.ModuleOutput("result", global::TorchSharp.torch.ScalarType.Int32, "batch")]
+            public sealed class AnnotatedModule
+            {
+                public global::TorchSharp.torch.Tensor forward(
+                    global::TorchSharp.torch.Tensor left,
+                    global::TorchSharp.torch.Tensor right) => left;
+            }
+            """);
+
+        var result = Compiler.CreateTreeFromTorchSharp(source);
+
+        Assert.True(result.IsSuccess, string.Join(Environment.NewLine, result.Diagnostics.Select(static diagnostic => diagnostic.Message)));
+        var tree = result.Value!;
+        Assert.Equal(["left", "right"], tree.Inputs.Select(static input => input.Name));
+        Assert.Equal(CompilerElementType.Int32, Assert.IsType<CompilerTensorType>(tree.Inputs[0].Type).ElementType);
+        Assert.Equal(CompilerElementType.Float64, Assert.IsType<CompilerTensorType>(tree.Inputs[1].Type).ElementType);
+        Assert.Equal("result", Assert.Single(tree.Outputs).Name);
+        Assert.Equal(CompilerElementType.Int32, Assert.IsType<CompilerTensorType>(tree.Outputs[0].Type).ElementType);
+        Assert.Equal("batch", Assert.IsType<CompilerSymbolicDimension>(Assert.Single(
+            Assert.IsType<CompilerTensorType>(tree.Inputs[0].Type).Dimensions!)).Name);
+    }
+
+    [Fact]
+    public void GeneratedModuleIncludesTypedTensorContractAttributes()
+    {
+        var source = CompilerTestSource.WithTensorInputs(
+            """
+            public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input)
+            {
+                return torch.nn.functional.relu(input);
+            }
+            """,
+            CompilerTestSource.Float32("input"));
+        var imported = Compiler.CreateTreeFromTorchSharp(source);
+        Assert.True(imported.IsSuccess, string.Join(Environment.NewLine, imported.Diagnostics.Select(static diagnostic => diagnostic.Message)));
+
+        var generated = Compiler.GenerateSourceCode(imported.Value!, new CompilerCSharpGenerationOptions
+        {
+            Namespace = "Onnxify.GeneratedContracts",
+            ClassName = "GeneratedContracts",
+        });
+        Assert.True(generated.IsSuccess, string.Join(Environment.NewLine, generated.Diagnostics.Select(static diagnostic => diagnostic.Message)));
+        var generatedText = generated.SourceCode();
+
+        Assert.Contains("ModuleInputAttribute(\"input\", global::TorchSharp.torch.ScalarType.Float32)", generatedText);
+        Assert.Contains("ModuleOutputAttribute(\"output\", global::TorchSharp.torch.ScalarType.Float32)", generatedText);
+        Assert.DoesNotContain(CSharpSyntaxTree.ParseText(generatedText).GetDiagnostics(), static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+    }
+
+    [Fact]
     public void SourceTextIsScannedIntoImmutableSyntaxRepresentation()
     {
         var source = new CSharpTorchSharpSource(
@@ -187,7 +243,9 @@ public sealed class CSharpCompilerTests
     public void BackendGeneratesTorchSharpSourceFromSyntaxTree()
     {
         var treeResult = Compiler.CreateTreeFromTorchSharp(
-            new CSharpTorchSharpSource("return input + 1f;"));
+            CompilerTestSource.WithTensorInputs(
+                "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) { return input + 1f; }",
+                CompilerTestSource.Float32("input")));
 
         Assert.True(treeResult.IsSuccess);
         Assert.Equal("Add", Assert.IsType<CompilerOnnxStep>(Assert.Single(treeResult.Value!.Operations)).Descriptor.Name);
@@ -212,7 +270,9 @@ public sealed class CSharpCompilerTests
         // Source: third_party/onnxscript/tests/function_libs/torch_lib/ops_test_data.py (nn.functional.relu).
         // Runtime semantics: third_party/onnxruntime/onnxruntime/test/providers/cpu/activation/activation_op_test.cc (Relu).
         var imported = Compiler.CreateTreeFromTorchSharp(
-            new CSharpTorchSharpSource("return torch.nn.functional.relu(input);"));
+            CompilerTestSource.WithTensorInputs(
+                "return torch.nn.functional.relu(input);",
+                CompilerTestSource.Float32("input")));
 
         Assert.True(imported.IsSuccess, string.Join(" | ", imported.Diagnostics.Select(x => x.Message)));
         var operation = Assert.IsType<CompilerOnnxStep>(imported.Value!.Operations.Single());
@@ -336,7 +396,7 @@ public sealed class CSharpCompilerTests
     public void HelperMethodsLowerToBlocksAndOnnxCalls()
     {
         var result = Compiler.CreateTreeFromTorchSharp(
-            new CSharpTorchSharpSource(
+            CompilerTestSource.WithTensorInputsAndOutputs(
                 """
                 public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input)
                 {
@@ -347,7 +407,9 @@ public sealed class CSharpCompilerTests
                 {
                     return value;
                 }
-                """));
+                """,
+                [CompilerTestSource.Float32("input")],
+                [CompilerTestSource.Float32("output")]));
 
         Assert.True(result.IsSuccess, string.Join(Environment.NewLine, result.Diagnostics.Select(x => x.Message)));
         var tree = Assert.IsType<CompilerComputationTree>(result.Value);
@@ -396,7 +458,7 @@ public sealed class CSharpCompilerTests
     {
         // The helper tree is intentionally composed only from the already verified ReLU mapping (OXY-024).
         var result = Compiler.CreateTreeFromTorchSharp(
-            new CSharpTorchSharpSource(
+            CompilerTestSource.WithTensorInputsAndOutputs(
                 """
                 public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input)
                 {
@@ -412,7 +474,9 @@ public sealed class CSharpCompilerTests
                 {
                     return torch.nn.functional.relu(value);
                 }
-                """));
+                """,
+                [CompilerTestSource.Float32("input")],
+                [CompilerTestSource.Float32("output")]));
 
         Assert.True(result.IsSuccess, string.Join(" | ", result.Diagnostics.Select(x => x.Message)));
         var tree = Assert.IsType<CompilerComputationTree>(result.Value);
@@ -430,7 +494,7 @@ public sealed class CSharpCompilerTests
     public void HelperScalarArgumentBindsToActivationAttribute()
     {
         var result = Compiler.CreateTreeFromTorchSharp(
-            new CSharpTorchSharpSource(
+            CompilerTestSource.WithTensorInputsAndOutputs(
                 """
                 public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input)
                 {
@@ -441,7 +505,9 @@ public sealed class CSharpCompilerTests
                 {
                     return torch.nn.functional.leaky_relu(value, slope);
                 }
-                """));
+                """,
+                [CompilerTestSource.Float32("input")],
+                [CompilerTestSource.Float32("output")]));
 
         Assert.True(result.IsSuccess, string.Join(" | ", result.Diagnostics.Select(x => x.Message)));
         var tree = Assert.IsType<CompilerComputationTree>(result.Value);
@@ -466,7 +532,7 @@ public sealed class CSharpCompilerTests
     public void TupleDeconstructionLowersHelperReturnsInOrder()
     {
         var result = Compiler.CreateTreeFromTorchSharp(
-            new CSharpTorchSharpSource(
+            CompilerTestSource.WithTensorInputsAndOutputs(
                 """
                 public (global::TorchSharp.torch.Tensor, global::TorchSharp.torch.Tensor) forward(global::TorchSharp.torch.Tensor input)
                 {
@@ -478,7 +544,9 @@ public sealed class CSharpCompilerTests
                 {
                     return (value, value);
                 }
-                """));
+                """,
+                [CompilerTestSource.Float32("input")],
+                [CompilerTestSource.Float32("output0"), CompilerTestSource.Float32("output1")]));
 
         Assert.True(result.IsSuccess, string.Join(" | ", result.Diagnostics.Select(x => x.Message)));
         var tree = Assert.IsType<CompilerComputationTree>(result.Value);
@@ -527,7 +595,7 @@ public sealed class CSharpCompilerTests
     public void StaticallySelectedIfBranchLowersThroughSharedMapping()
     {
         var result = Compiler.CreateTreeFromTorchSharp(
-            new CSharpTorchSharpSource(
+            CompilerTestSource.WithTensorInputs(
                 """
                 public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input)
                 {
@@ -540,7 +608,8 @@ public sealed class CSharpCompilerTests
                         return torch.nn.functional.tanh(input);
                     }
                 }
-                """));
+                """,
+                CompilerTestSource.Float32("input")));
 
         Assert.True(result.IsSuccess, string.Join(" | ", result.Diagnostics.Select(x => x.Message)));
         var tree = Assert.IsType<CompilerComputationTree>(result.Value);
@@ -557,7 +626,7 @@ public sealed class CSharpCompilerTests
     public void NoGradScopeIsTransparentWhenLoweringToOnnx()
     {
         var result = Compiler.CreateTreeFromTorchSharp(
-            new CSharpTorchSharpSource(
+            CompilerTestSource.WithTensorInputs(
                 """
                 public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input)
                 {
@@ -566,7 +635,8 @@ public sealed class CSharpCompilerTests
                         return torch.nn.functional.relu(input);
                     }
                 }
-                """));
+                """,
+                CompilerTestSource.Float32("input")));
 
         Assert.True(result.IsSuccess, string.Join(" | ", result.Diagnostics.Select(x => x.Message)));
         var tree = Assert.IsType<CompilerComputationTree>(result.Value);
@@ -852,6 +922,11 @@ public sealed class CSharpCompilerTests
         Assert.NotNull(source.Module);
         Assert.Equal(typeof(AdapterFixture).Assembly.Location, source.Module!.AssemblyPath);
         Assert.Equal(nameof(AdapterFixture.forward), source.Module.MethodName);
+        Assert.Equal(CompilerElementType.Float32, Assert.IsType<CompilerTensorType>(Assert.Single(source.Module.Inputs).Type).ElementType);
+        var inputDimensions = Assert.IsType<CompilerTensorType>(Assert.Single(source.Module.Inputs).Type).Dimensions!;
+        Assert.Equal("batch", Assert.IsType<CompilerSymbolicDimension>(inputDimensions[0]).Name);
+        Assert.Equal(3, Assert.IsType<CompilerFixedDimension>(inputDimensions[1]).Value);
+        Assert.Equal(CompilerElementType.Float32, Assert.IsType<CompilerTensorType>(Assert.Single(source.Module.Outputs).Type).ElementType);
 
         var result = Compiler.CreateTreeFromTorchSharp(source);
 
@@ -897,6 +972,8 @@ public sealed class CSharpCompilerTests
         }
     }
 
+    [ModuleInput("input", global::TorchSharp.torch.ScalarType.Float32, "batch", 3)]
+    [ModuleOutput("output", global::TorchSharp.torch.ScalarType.Float32, "batch", 3)]
     private sealed class AdapterFixture
         : global::TorchSharp.torch.nn.Module<
             global::TorchSharp.torch.Tensor,

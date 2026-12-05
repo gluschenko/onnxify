@@ -79,7 +79,7 @@ internal static class CSharpCompilerFrontend
                 return ImportCompiledModule(source.Module);
             }
 
-            return ImportSourceText(source.SourceText, "<memory>", null);
+            return ImportSourceText(source.SourceText, "<memory>", context: null);
         }
         catch (CSharpCompilerDiagnosticException exception)
         {
@@ -310,13 +310,127 @@ internal static class CSharpCompilerFrontend
                 span: Span(document, parseError.Location));
         }
 
-        var scanner = new CSharpSyntaxScanner(document, context);
+        var scanner = new CSharpSyntaxScanner(document, context ?? GetSourceContractContext(method));
         var result = scanner.Scan(
             method,
             root.DescendantNodes()
                 .OfType<MethodDeclarationSyntax>()
                 .Where(x => !ReferenceEquals(x, method)));
         return result;
+    }
+
+    private static CompilationContext GetSourceContractContext(MethodDeclarationSyntax method)
+    {
+        var containingType = method.Ancestors().OfType<TypeDeclarationSyntax>().FirstOrDefault();
+        if (containingType is null)
+        {
+            return new CompilationContext([], []);
+        }
+
+        var inputAttributes = new List<CompilerTorchSharpValueDescriptor>();
+        var outputAttributes = new List<CompilerTorchSharpValueDescriptor>();
+        foreach (var attribute in containingType.AttributeLists.SelectMany(static list => list.Attributes))
+        {
+            var shortName = attribute.Name.ToString().Split('.').Last();
+            if (shortName.EndsWith("Attribute", StringComparison.Ordinal))
+            {
+                shortName = shortName.Substring(0, shortName.Length - "Attribute".Length);
+            }
+
+            if (shortName is not ("ModuleInput" or "ModuleOutput"))
+            {
+                continue;
+            }
+
+            if (attribute.ArgumentList is null
+                || attribute.ArgumentList.Arguments.Count < 2
+                || attribute.ArgumentList.Arguments[0].Expression is not LiteralExpressionSyntax
+                    { RawKind: (int)SyntaxKind.StringLiteralExpression } nameLiteral
+                || attribute.ArgumentList.Arguments[1].Expression is not { } dataTypeExpression)
+            {
+                throw new CSharpCompilerDiagnosticException(
+                    CompilerDiagnosticCodes.InvalidSource,
+                    $"'{shortName}' requires a literal name and TorchSharp ScalarType value.",
+                    CompilerDiagnosticStage.Parse,
+                    CSharpCompilerFrontend.Span("<memory>", attribute.Span.Start, attribute.Span.Length));
+            }
+
+            var name = nameLiteral.Token.ValueText;
+            var scalarTypeName = dataTypeExpression.ToString().Split('.').Last();
+            var elementType = ElementTypeFromTorchScalarType(scalarTypeName);
+            if (elementType is null)
+            {
+                throw new CSharpCompilerDiagnosticException(
+                    CompilerDiagnosticCodes.InvalidSource,
+                    $"TorchSharp ScalarType '{scalarTypeName}' in '{shortName}' is not supported by the compiler.",
+                    CompilerDiagnosticStage.Parse,
+                    CSharpCompilerFrontend.Span("<memory>", dataTypeExpression.Span.Start, dataTypeExpression.Span.Length));
+            }
+
+            var dimensions = new List<CompilerDimension>();
+            foreach (var argument in attribute.ArgumentList.Arguments.Skip(2))
+            {
+                switch (argument.Expression)
+                {
+                    case LiteralExpressionSyntax { RawKind: (int)SyntaxKind.StringLiteralExpression } symbolicDimension:
+                        dimensions.Add(new CompilerSymbolicDimension(symbolicDimension.Token.ValueText));
+                        break;
+                    case LiteralExpressionSyntax { RawKind: (int)SyntaxKind.NumericLiteralExpression } fixedDimension
+                        when long.TryParse(fixedDimension.Token.ValueText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value)
+                            && value >= 0:
+                        dimensions.Add(new CompilerFixedDimension(value));
+                        break;
+                    default:
+                        throw new CSharpCompilerDiagnosticException(
+                            CompilerDiagnosticCodes.InvalidSource,
+                            $"'{shortName}' dimensions must be non-negative integer or symbolic string literals.",
+                            CompilerDiagnosticStage.Parse,
+                            CSharpCompilerFrontend.Span("<memory>", argument.Span.Start, argument.Span.Length));
+                }
+            }
+
+            var descriptor = new CompilerTorchSharpValueDescriptor(
+                name,
+                new CompilerTensorType(elementType.Value, dimensions.Count == 0 ? null : dimensions));
+            (shortName == "ModuleInput" ? inputAttributes : outputAttributes).Add(descriptor);
+        }
+
+        var parameters = method.ParameterList.Parameters
+            .Select(static parameter => parameter.Identifier.ValueText)
+            .ToHashSet(StringComparer.Ordinal);
+        if (inputAttributes.Any(attribute => !parameters.Contains(attribute.Name)))
+        {
+            throw new CSharpCompilerDiagnosticException(
+                CompilerDiagnosticCodes.InvalidSource,
+                "Every ModuleInput attribute name must match a parameter in the selected method.",
+                CompilerDiagnosticStage.Parse,
+                CSharpCompilerFrontend.Span("<memory>", containingType.Span.Start, containingType.Span.Length));
+        }
+
+        return new CompilationContext(inputAttributes, outputAttributes);
+    }
+
+    private static CompilerElementType? ElementTypeFromTorchScalarType(string name)
+    {
+        return name switch
+        {
+            "Bool" => CompilerElementType.Boolean,
+            "Byte" or "UInt8" => CompilerElementType.UInt8,
+            "Int8" => CompilerElementType.Int8,
+            "Int16" => CompilerElementType.Int16,
+            "UInt16" => CompilerElementType.UInt16,
+            "Int32" => CompilerElementType.Int32,
+            "UInt32" => CompilerElementType.UInt32,
+            "Int64" => CompilerElementType.Int64,
+            "UInt64" => CompilerElementType.UInt64,
+            "Float16" => CompilerElementType.Float16,
+            "BFloat16" => CompilerElementType.BFloat16,
+            "Float32" => CompilerElementType.Float32,
+            "Float64" => CompilerElementType.Float64,
+            "Complex32" or "ComplexFloat32" => CompilerElementType.Complex64,
+            "Complex64" or "Complex128" or "ComplexFloat64" => CompilerElementType.Complex128,
+            _ => null,
+        };
     }
 
     private static string WrapBody(string sourceText)
@@ -385,9 +499,19 @@ internal static class CSharpCompilerFrontend
             CompilerTorchSharpModuleDescriptor descriptor)
         {
             Descriptor = descriptor;
+            Inputs = descriptor.Inputs;
+            Outputs = descriptor.Outputs;
         }
 
-        public CompilerTorchSharpModuleDescriptor Descriptor { get; }
+        public CompilationContext(IEnumerable<CompilerTorchSharpValueDescriptor> inputs, IEnumerable<CompilerTorchSharpValueDescriptor> outputs)
+        {
+            Inputs = CompilerStructural.Copy(inputs, nameof(inputs));
+            Outputs = CompilerStructural.Copy(outputs, nameof(outputs));
+        }
+
+        public CompilerTorchSharpModuleDescriptor? Descriptor { get; }
+        public IReadOnlyList<CompilerTorchSharpValueDescriptor> Inputs { get; }
+        public IReadOnlyList<CompilerTorchSharpValueDescriptor> Outputs { get; }
     }
 }
 
@@ -613,8 +737,8 @@ internal sealed class CSharpSyntaxScanner
     )
     {
         var descriptor = _context?.Descriptor;
-        var inputs = GetInputs(method, descriptor);
-        var outputs = GetOutputs(method, descriptor);
+        var inputs = GetInputs(method, _context?.Inputs);
+        var outputs = GetOutputs(method, _context?.Outputs);
         ValidateNoRecursiveCall(method);
         ValidateNoDynamicModuleDispatch(method);
         var body = ScanBody(method);
@@ -917,8 +1041,8 @@ internal sealed class CSharpSyntaxScanner
         {
             ValidateNoRecursiveCall(helper);
             ValidateNoDynamicModuleDispatch(helper);
-            var helperInputs = GetInputs(helper, descriptor: null);
-            var helperOutputs = GetOutputs(helper, descriptor: null);
+            var helperInputs = GetInputs(helper, contracts: null);
+            var helperOutputs = GetOutputs(helper, contracts: null);
             var block = new CompilerComputationBlock(
                 name: helper.Identifier.ValueText,
                 inputs: helperInputs.Select(x => new CompilerValueReference(x.Name)),
@@ -1026,6 +1150,12 @@ internal sealed class CSharpSyntaxScanner
                 continue;
             }
 
+            if (tensorType.ElementType is not CompilerElementType.Unknown
+                && tensorType.ElementType != elementType)
+            {
+                continue;
+            }
+
             typedInputs[reference.Name] = new CompilerScanValue(
                 input.Name,
                 new CompilerTensorType(elementType, tensorType.Dimensions, tensorType.Denotation),
@@ -1045,6 +1175,27 @@ internal sealed class CSharpSyntaxScanner
                 outputs[0].NameNode,
                 outputs[0].CSharpTypeName)]
             : outputs;
+        if (outputElementType is null
+            && outputs.Count > 1
+            && outputs.All(static output => output.Type is CompilerTensorType { ElementType: CompilerElementType.Unknown }))
+        {
+            var inferredTypes = typedInputs.ToDictionary(
+                static input => input.Key,
+                static input => input.Value.Type,
+                StringComparer.Ordinal);
+            var tensorOutputType = inputExpressions
+                .Select(expression => InferExpressionType(expression, inferredTypes))
+                .OfType<CompilerTensorType>()
+                .FirstOrDefault(static type => type.ElementType != CompilerElementType.Unknown);
+            if (tensorOutputType is not null)
+            {
+                typedOutputs = outputs.Select(output => new CompilerScanValue(
+                    output.Name,
+                    new CompilerTensorType(tensorOutputType.ElementType, dimensions: null, denotation: tensorOutputType.Denotation),
+                    output.NameNode,
+                    output.CSharpTypeName)).ToArray();
+            }
+        }
         return (inputs.Select(input => typedInputs[input.Name]).ToArray(), typedOutputs);
     }
 
@@ -1198,15 +1349,19 @@ internal sealed class CSharpSyntaxScanner
 
     private IReadOnlyList<CompilerScanValue> GetInputs(
         MethodDeclarationSyntax method,
-        CompilerTorchSharpModuleDescriptor? descriptor
+        IReadOnlyList<CompilerTorchSharpValueDescriptor>? contracts
     )
     {
-        var contracts = descriptor?.Inputs ?? Array.Empty<CompilerTorchSharpValueDescriptor>();
+        contracts ??= Array.Empty<CompilerTorchSharpValueDescriptor>();
+        var contractsByName = contracts.ToDictionary(static contract => contract.Name, StringComparer.Ordinal);
+        var allowPositionalContracts = contracts.Count == method.ParameterList.Parameters.Count;
         var result = method.ParameterList.Parameters
             .Select(
                 (parameter, index) =>
                 {
-                    var contract = index < contracts.Count ? contracts[index] : null;
+                    var contract = contractsByName.TryGetValue(parameter.Identifier.ValueText, out var namedContract)
+                        ? namedContract
+                        : allowPositionalContracts ? contracts[index] : null;
                     return new CompilerScanValue(
                         parameter.Identifier.ValueText,
                         contract?.Type ?? InferType(parameter.Type?.ToString()),
@@ -1219,12 +1374,12 @@ internal sealed class CSharpSyntaxScanner
 
     private IReadOnlyList<CompilerScanValue> GetOutputs(
         MethodDeclarationSyntax method,
-        CompilerTorchSharpModuleDescriptor? descriptor
+        IReadOnlyList<CompilerTorchSharpValueDescriptor>? contracts
     )
     {
-        if (descriptor?.Outputs is { Count: > 0 })
+        if (contracts is { Count: > 0 })
         {
-            return descriptor.Outputs
+            return contracts
                 .Select(x => new CompilerScanValue(x.Name, x.Type, null, x.CSharpTypeName))
                 .ToArray();
         }
@@ -2076,6 +2231,12 @@ internal sealed class CSharpSyntaxScanner
                 return types.TryGetValue(reference.Name, out var referenceType) ? referenceType : _defaultTensorType;
             case CompilerLiteralExpression { Literal: CompilerScalarLiteral literal }:
                 return new CompilerScalarType(literal.ElementType);
+            case CompilerArrayExpression array:
+                return array.Items
+                    .Select(item => InferExpressionType(item, types))
+                    .OfType<CompilerTensorType>()
+                    .FirstOrDefault(static type => type.ElementType != CompilerElementType.Unknown)
+                    ?? _defaultTensorType;
             case CompilerInvocationExpression invocation:
                 if (TryInferInvocationTensorType(invocation, out var factoryType)) return factoryType;
                 if (CompilerOperatorRegistry.TryGetTorchSharpCall(invocation.Target, out var operatorMapping, out var receiver)
@@ -2087,21 +2248,26 @@ internal sealed class CSharpSyntaxScanner
                     {
                         return new CompilerTensorType(outputElementType, dimensions: null);
                     }
-                    var source = (receiver is null ? Array.Empty<CompilerExpression>() : [receiver])
+                    var inputExpressions = (receiver is null ? Array.Empty<CompilerExpression>() : [receiver])
                         .Concat(invocation.Arguments)
-                        .Select(argument => InferExpressionType(argument, types))
+                        .ToArray();
+                    var callName = CompilerOperatorRegistry.GetTorchSharpCallName(invocation.Target, receiver);
+                    var inputElementTypes = callName == "Tensor.masked_fill"
+                        ? new CompilerElementType?[] { null, CompilerElementType.Boolean, null }
+                        : operatorMapping.InputElementTypes;
+                    var source = Enumerable.Range(0, inputExpressions.Length)
+                        .Where(index => index >= inputElementTypes.Count || inputElementTypes[index] is null)
+                        .Select(index => InferExpressionType(inputExpressions[index], types))
                         .OfType<CompilerTensorType>()
-                        .FirstOrDefault();
+                        .FirstOrDefault()
+                        ?? inputExpressions.Select(argument => InferExpressionType(argument, types))
+                            .OfType<CompilerTensorType>()
+                            .FirstOrDefault();
                     if (source is not null) return source;
                 }
                 return _defaultTensorType;
             case CompilerBinaryExpression binary:
-                if (CompilerOperatorRegistry.TryGetTorchSharpBinaryOperator(binary.Operator, out var binaryMapping)
-                    && binaryMapping is not null && binaryMapping.OutputElementType is { } binaryOutputType)
-                {
-                    return new CompilerTensorType(binaryOutputType, dimensions: null);
-                }
-                return InferExpressionType(binary.Left, types);
+                return InferBinaryExpressionType(binary, types);
             case CompilerUnaryExpression unary:
                 if (CompilerOperatorRegistry.TryGetTorchSharpUnaryOperator(unary.Operator, out var unaryMapping)
                     && unaryMapping is not null && unaryMapping.OutputElementType is { } unaryOutputType)
@@ -2134,12 +2300,42 @@ internal sealed class CSharpSyntaxScanner
             CompilerInvocationExpression invocation
                 when TryInferInvocationTensorType(invocation, out var invocationType) => invocationType,
             CompilerLiteralExpression { Literal: CompilerScalarLiteral literal } => new CompilerScalarType(literal.ElementType),
-            CompilerBinaryExpression binary => InferDeclarationType(
-                new CompilerDeclarationStatement("__inferred", binary.Left), knownTypes),
+            CompilerBinaryExpression binary => InferBinaryExpressionType(binary, knownTypes),
             CompilerUnaryExpression unary => InferDeclarationType(
                 new CompilerDeclarationStatement("__inferred", unary.Expression), knownTypes),
             _ => _defaultTensorType,
         };
+    }
+
+    private static CompilerType InferBinaryExpressionType(
+        CompilerBinaryExpression binary,
+        IReadOnlyDictionary<string, CompilerType> types)
+    {
+        if (CompilerOperatorRegistry.TryGetTorchSharpBinaryOperator(binary.Operator, out var mapping)
+            && mapping is not null
+            && mapping.OutputElementType is { } outputElementType)
+        {
+            return new CompilerTensorType(outputElementType, dimensions: null);
+        }
+
+        var leftType = InferExpressionType(binary.Left, types);
+        var rightType = InferExpressionType(binary.Right, types);
+        if (leftType is CompilerTensorType leftTensor && rightType is CompilerTensorType rightTensor)
+        {
+            return leftTensor.ElementType == rightTensor.ElementType ? leftTensor : _defaultTensorType;
+        }
+
+        if (leftType is CompilerTensorType)
+        {
+            return leftType;
+        }
+
+        if (rightType is CompilerTensorType)
+        {
+            return rightType;
+        }
+
+        return leftType;
     }
 
     private static bool TryInferInvocationTensorType(
@@ -2262,7 +2458,7 @@ internal sealed class CSharpSyntaxScanner
                 caller: node.AncestorsAndSelf()
                     .OfType<MethodDeclarationSyntax>()
                     .FirstOrDefault()?.Identifier.ValueText
-                    ?? _context?.Descriptor.MethodName
+                    ?? _context?.Descriptor?.MethodName
                     ?? "forward",
                 callee: node.Kind().ToString()));
     }
@@ -2492,6 +2688,8 @@ internal sealed class CSharpSourcePrinter
         Line();
         Line($"namespace {_options.Namespace};");
         Line();
+        PrintTensorContractAttributes(_tree.Inputs, "ModuleInput");
+        PrintTensorContractAttributes(_tree.Outputs, "ModuleOutput");
         Line($"public sealed class {_options.ClassName} : {ModuleBaseType()}");
         Line("{");
         _indent++;
@@ -2512,6 +2710,62 @@ internal sealed class CSharpSourcePrinter
         _indent++;
         Line("}");
         _indent--;
+    }
+
+    private void PrintTensorContractAttributes(
+        IReadOnlyList<CompilerValue> values,
+        string attributeName
+    )
+    {
+        foreach (var value in values)
+        {
+            if (value.Type is not CompilerTensorType tensorType
+                || !TryTorchScalarType(tensorType.ElementType, out var scalarType))
+            {
+                continue;
+            }
+
+            var arguments = new List<string>
+            {
+                $"\"{Escape(value.Name)}\"",
+                $"global::TorchSharp.torch.ScalarType.{scalarType}",
+            };
+
+            if (tensorType.Dimensions is { } dimensions
+                && dimensions.All(static dimension => dimension is CompilerFixedDimension or CompilerSymbolicDimension))
+            {
+                arguments.AddRange(dimensions.Select(static dimension => dimension switch
+                {
+                    CompilerFixedDimension fixedDimension => fixedDimension.Value.ToString(CultureInfo.InvariantCulture) + "L",
+                    CompilerSymbolicDimension symbolicDimension => $"\"{Escape(symbolicDimension.Name)}\"",
+                    _ => throw new InvalidOperationException("Unexpected tensor dimension kind."),
+                }));
+            }
+
+            Line($"[global::Onnxify.TorchSharp.{attributeName}Attribute({string.Join(", ", arguments)})]");
+        }
+    }
+
+    private static bool TryTorchScalarType(CompilerElementType elementType, out string scalarType)
+    {
+        scalarType = elementType switch
+        {
+            CompilerElementType.Boolean => "Bool",
+            CompilerElementType.UInt8 => "Byte",
+            CompilerElementType.Int8 => "Int8",
+            CompilerElementType.Int16 => "Int16",
+            CompilerElementType.UInt16 => "UInt16",
+            CompilerElementType.Int32 => "Int32",
+            CompilerElementType.Int64 => "Int64",
+            CompilerElementType.Float16 => "Float16",
+            CompilerElementType.BFloat16 => "BFloat16",
+            CompilerElementType.Float32 => "Float32",
+            CompilerElementType.Float64 => "Float64",
+            CompilerElementType.Complex64 => "ComplexFloat32",
+            CompilerElementType.Complex128 => "ComplexFloat64",
+            _ => string.Empty,
+        };
+        return scalarType.Length > 0;
     }
 
     private void PrintModuleMembers()

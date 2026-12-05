@@ -183,13 +183,18 @@ public static class TorchSharpCompilerAdapter
     {
         var attributes = moduleType
             .GetCustomAttributes<ModuleInputAttribute>(inherit: true)
-            .OrderBy(x => x.Name, StringComparer.Ordinal)
             .ToArray();
-        return method.GetParameters()
+        var attributesByName = attributes.ToDictionary(static attribute => attribute.Name, StringComparer.Ordinal);
+        var parameters = method.GetParameters();
+        var allowPositionalAttributes = attributes.Length == parameters.Length;
+        return parameters
             .Select(
                 (parameter, index) =>
                 {
-                    var attribute = index < attributes.Length ? attributes[index] : null;
+                    var attribute = parameter.Name is { } parameterName
+                        && attributesByName.TryGetValue(parameterName, out var namedAttribute)
+                            ? namedAttribute
+                            : allowPositionalAttributes ? attributes[index] : null;
                     return new CompilerTorchSharpValueDescriptor(
                         parameter.Name ?? $"input{index}",
                         attribute is null
@@ -207,7 +212,6 @@ public static class TorchSharpCompilerAdapter
     {
         var attributes = moduleType
             .GetCustomAttributes<ModuleOutputAttribute>(inherit: true)
-            .OrderBy(x => x.Name, StringComparer.Ordinal)
             .ToArray();
         if (attributes.Length != 0)
         {

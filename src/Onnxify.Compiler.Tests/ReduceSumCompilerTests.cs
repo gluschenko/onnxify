@@ -14,12 +14,12 @@ public sealed class ReduceSumCompilerTests
     {
         // Source: third_party/onnxscript/tests/function_libs/torch_lib/ops_test_data.py (aten_sum_dim_IntList).
         // Runtime semantics: third_party/onnxruntime/onnxruntime/test/providers/cpu/reduction/reduction_ops_test.cc.
-        var source = new CSharpTorchSharpSource("""
+        var source = CompilerTestSource.WithTensorInputs("""
             public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input)
             {
                 return torch.sum(input, 1);
             }
-            """);
+            """, CompilerTestSource.Float32("input"));
         var imported = Compiler.CreateTreeFromTorchSharp(source);
         Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
         var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations));

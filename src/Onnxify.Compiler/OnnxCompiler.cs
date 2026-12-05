@@ -1324,7 +1324,8 @@ internal static class OnnxCompilerBackend
                 tree: tree,
                 graph: model.Graph,
                 diagnostics: diagnostics,
-                caller: null);
+                caller: null,
+                standardOnnxOpsetVersion: envelope?.OpsetImports.FirstOrDefault(static opset => string.IsNullOrEmpty(opset.Domain))?.Version);
 
             if (diagnostics.Any(x => x.Severity == CompilerDiagnosticSeverity.Error))
             {
@@ -1372,7 +1373,8 @@ internal static class OnnxCompilerBackend
         CompilerComputationTree tree,
         OnnxGraph graph,
         List<CompilerDiagnostic> diagnostics,
-        string? caller
+        string? caller,
+        long? standardOnnxOpsetVersion
     )
     {
         graph.Name = tree.Name;
@@ -1467,7 +1469,8 @@ internal static class OnnxCompilerBackend
                         graph: graph,
                         operation: compilerOnnxNode,
                         diagnostics: diagnostics,
-                        caller: caller);
+                        caller: caller,
+                        standardOnnxOpsetVersion: standardOnnxOpsetVersion);
                     break;
                 case CompilerModuleCall moduleCall:
                     EmitModuleCall(
@@ -1476,6 +1479,7 @@ internal static class OnnxCompilerBackend
                         blocks: tree.Blocks.ToDictionary(block => block.Name, StringComparer.Ordinal),
                         diagnostics: diagnostics,
                         caller: caller,
+                        standardOnnxOpsetVersion: standardOnnxOpsetVersion,
                         callStack: []);
                     break;
                 default:
@@ -1502,6 +1506,7 @@ internal static class OnnxCompilerBackend
         IReadOnlyDictionary<string, CompilerComputationBlock> blocks,
         List<CompilerDiagnostic> diagnostics,
         string? caller,
+        long? standardOnnxOpsetVersion,
         IReadOnlyList<string> callStack
     )
     {
@@ -1573,7 +1578,8 @@ internal static class OnnxCompilerBackend
                     receiver: receiver,
                     bindings: bindings,
                     diagnostics: diagnostics,
-                    caller: caller);
+                    caller: caller,
+                    standardOnnxOpsetVersion: standardOnnxOpsetVersion);
                 continue;
             }
 
@@ -1594,6 +1600,7 @@ internal static class OnnxCompilerBackend
                     blocks: blocks,
                     diagnostics: diagnostics,
                     caller: nestedBlockName,
+                    standardOnnxOpsetVersion: standardOnnxOpsetVersion,
                     callStack: nestedCallStack);
                 continue;
             }
@@ -1613,7 +1620,8 @@ internal static class OnnxCompilerBackend
         CompilerExpression? receiver,
         IReadOnlyDictionary<string, CompilerExpression> bindings,
         List<CompilerDiagnostic> diagnostics,
-        string? caller
+        string? caller,
+        long? standardOnnxOpsetVersion
     )
     {
         var expressions = new List<CompilerExpression>();
@@ -1680,7 +1688,7 @@ internal static class OnnxCompilerBackend
                 $"Call to '{mapping.TorchSharpNames[0]}' has an unsupported ONNX signature.");
         }
 
-        EmitOnnxNode(graph, operation, diagnostics, caller);
+        EmitOnnxNode(graph, operation, diagnostics, caller, standardOnnxOpsetVersion);
     }
 
     private static IReadOnlyList<CompilerExpression> FindReturns(
@@ -1848,7 +1856,8 @@ internal static class OnnxCompilerBackend
         OnnxGraph graph,
         CompilerOnnxStep operation,
         List<CompilerDiagnostic> diagnostics,
-        string? caller
+        string? caller,
+        long? standardOnnxOpsetVersion
     )
     {
         if (operation.Node.GetType() == typeof(OnnxNode)
@@ -1886,7 +1895,7 @@ internal static class OnnxCompilerBackend
 
         if (hasMapping && compilerOperator is not null)
         {
-            compilerOperator.PrintOnnx(graph, operation);
+            compilerOperator.PrintOnnx(graph, operation, standardOnnxOpsetVersion);
             return;
         }
 

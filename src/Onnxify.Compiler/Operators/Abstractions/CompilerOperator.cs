@@ -95,6 +95,15 @@ internal abstract class CompilerOperator
         graph.AddNode(operation.Node);
     }
 
+    internal virtual void PrintOnnx(
+        OnnxGraph graph,
+        CompilerOnnxStep operation,
+        long? standardOnnxOpsetVersion
+    )
+    {
+        PrintOnnx(graph, operation);
+    }
+
     public virtual bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
     {
         return false;
@@ -394,17 +403,17 @@ internal abstract class CompilerOperator<TNode>(CompilerOperatorIdentity identit
         {
             typedNode = CompilerTypedNodeFactory.Create<TNode>(name, node.Inputs, node.Outputs, node.Attributes);
         }
-        catch (Exception)
+        catch (Exception exception)
         {
-            // Keep schema variants the generated projection cannot represent as raw ONNX.
-            // TorchSharp printing can still reject them later with an operator diagnostic.
-            return new CompilerOnnxStep(node, Descriptor, span, name);
+            throw new CompilerConversionException(
+                CompilerDiagnosticCodes.Unsupported,
+                $"ONNX operator '{OnnxDomain}::{OnnxName}' cannot be represented as generated node type '{typeof(TNode).Name}': {exception.Message}");
         }
 
         if (!CompilerOnnxStep.HasSameWireForm(node, typedNode))
         {
-            // Keep the wire-form node as the operation. A lossy typed projection must not be
-            // stored alongside it as a second source of truth.
+            // A generated view may omit nested graph/control-flow payload details. Keep
+            // the authoritative wire-form node when projection would change those details.
             return new CompilerOnnxStep(node, Descriptor, span, name);
         }
 

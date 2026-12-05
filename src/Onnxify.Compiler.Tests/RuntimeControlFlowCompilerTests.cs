@@ -12,7 +12,7 @@ public sealed class RuntimeControlFlowCompilerTests
     [Fact]
     public void RuntimeIfSupportsEarlyReturnWhenBothBranchesReturn()
     {
-        var tree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(
+        var tree = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(
             """
             public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor condition, global::TorchSharp.torch.Tensor data)
             {
@@ -25,7 +25,9 @@ public sealed class RuntimeControlFlowCompilerTests
                     return -data;
                 }
             }
-            """));
+            """,
+            CompilerTestSource.Float32("condition"),
+            CompilerTestSource.Float32("data")));
         Assert.True(tree.IsSuccess, string.Join(Environment.NewLine, tree.Diagnostics.Select(x => x.Message)));
 
         var emitted = Compiler.GenerateOnnx(tree.Value!);
@@ -58,7 +60,7 @@ public sealed class RuntimeControlFlowCompilerTests
     [Fact]
     public void RuntimeIfSupportsEarlyReturnWithFallthroughContinuation()
     {
-        var tree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(
+        var tree = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(
             """
             public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor condition, global::TorchSharp.torch.Tensor data)
             {
@@ -68,7 +70,9 @@ public sealed class RuntimeControlFlowCompilerTests
                 }
                 return -data;
             }
-            """));
+            """,
+            CompilerTestSource.Float32("condition"),
+            CompilerTestSource.Float32("data")));
         Assert.True(tree.IsSuccess, string.Join(Environment.NewLine, tree.Diagnostics.Select(x => x.Message)));
 
         var emitted = Compiler.GenerateOnnx(tree.Value!);
@@ -101,7 +105,7 @@ public sealed class RuntimeControlFlowCompilerTests
     [Fact]
     public void RuntimeCSharpIfLowersToOnnxIfWithCapturedValues()
     {
-        var tree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(
+        var tree = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(
             """
             public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor condition, global::TorchSharp.torch.Tensor data)
             {
@@ -123,7 +127,9 @@ public sealed class RuntimeControlFlowCompilerTests
                 }
                 return output;
             }
-            """));
+            """,
+            CompilerTestSource.Float32("condition"),
+            CompilerTestSource.Float32("data")));
         Assert.True(tree.IsSuccess, string.Join(Environment.NewLine, tree.Diagnostics.Select(x => x.Message)));
 
         var emitted = Compiler.GenerateOnnx(tree.Value!);
@@ -166,7 +172,7 @@ public sealed class RuntimeControlFlowCompilerTests
     [Fact]
     public void RuntimeCSharpForLowersToOnnxLoopWithCarriedValues()
     {
-        var tree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(
+        var tree = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(
             """
             public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input)
             {
@@ -178,7 +184,8 @@ public sealed class RuntimeControlFlowCompilerTests
                 }
                 return result;
             }
-            """));
+            """,
+            CompilerTestSource.Float32("input")));
         Assert.True(tree.IsSuccess, string.Join(Environment.NewLine, tree.Diagnostics.Select(x => x.Message)));
 
         var emitted = Compiler.GenerateOnnx(tree.Value!);
@@ -204,7 +211,7 @@ public sealed class RuntimeControlFlowCompilerTests
     [Fact]
     public void RuntimeCSharpWhileLowersToOnnxLoopForZeroAndSeveralIterations()
     {
-        var tree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(
+        var tree = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(
             """
             public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input)
             {
@@ -215,7 +222,8 @@ public sealed class RuntimeControlFlowCompilerTests
                 }
                 return result;
             }
-            """));
+            """,
+            CompilerTestSource.Float32("input")));
         Assert.True(tree.IsSuccess, string.Join(Environment.NewLine, tree.Diagnostics.Select(x => x.Message)));
         var emitted = Compiler.GenerateOnnx(tree.Value!);
         Assert.True(emitted.IsSuccess, string.Join(Environment.NewLine, emitted.Diagnostics.Select(x => x.Message)));
@@ -292,7 +300,9 @@ public sealed class RuntimeControlFlowCompilerTests
                 return -input;
             }
             """;
-        var tree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var tree = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(
+            source,
+            CompilerTestSource.Float32("input")));
         Assert.True(tree.IsSuccess, string.Join(Environment.NewLine, tree.Diagnostics.Select(x => x.Message)));
         var generated = Compiler.GenerateSourceCode(tree.Value!, new CompilerCSharpGenerationOptions
         {
@@ -368,7 +378,9 @@ public sealed class RuntimeControlFlowCompilerTests
 
     private static void AssertRuntimeLoopOutput(string source, float[] inputValues, float[] expected)
     {
-        var tree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var tree = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(
+            source,
+            CompilerTestSource.Float32("input")));
         Assert.True(tree.IsSuccess, string.Join(Environment.NewLine, tree.Diagnostics.Select(x => x.Message)));
         var emitted = Compiler.GenerateOnnx(tree.Value!);
         Assert.True(emitted.IsSuccess, string.Join(Environment.NewLine, emitted.Diagnostics.Select(x => x.Message)));

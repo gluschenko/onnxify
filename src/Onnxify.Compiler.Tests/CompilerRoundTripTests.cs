@@ -22,7 +22,9 @@ public sealed class CompilerRoundTripTests
                 return torch.nn.functional.relu(input);
             }
             """;
-        var imported = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(sourceText));
+        var imported = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(
+            sourceText,
+            CompilerTestSource.Float32("input")));
         Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
         var sourceOperation = Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations));
         Assert.Equal(CompilerOperationCapability.Bidirectional, sourceOperation.Descriptor.Capability);

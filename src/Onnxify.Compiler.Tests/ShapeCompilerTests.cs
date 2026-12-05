@@ -31,7 +31,8 @@ public sealed class ShapeCompilerTests
         Assert.Equal(expected, ExecuteGenerated(generated, values, model));
 
         const string source = "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) { return input.flatten(1); }";
-        var scanned = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var scanned = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(
+            source, CompilerTestSource.Float32("input")));
         Assert.True(scanned.IsSuccess, FormatDiagnostics(scanned.Diagnostics));
         var torchStep = Assert.IsType<CompilerOnnxStep>(Assert.Single(scanned.Value!.Operations));
         Assert.IsType<Onnxify.Flatten>(torchStep.Node);
@@ -52,7 +53,7 @@ public sealed class ShapeCompilerTests
             && diagnostic.Message.Contains("rank", StringComparison.Ordinal));
 
         const string source = "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input, int start) { return input.flatten(start); }";
-        var scanned = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var scanned = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(source, CompilerTestSource.Float32("input")));
         Assert.False(scanned.IsSuccess);
         Assert.Contains(scanned.Diagnostics, static diagnostic => diagnostic.Severity == CompilerDiagnosticSeverity.Error);
     }
@@ -73,7 +74,7 @@ public sealed class ShapeCompilerTests
             Assert.Equal(expected, ExecuteGenerated(generated, values, model));
 
             var source = $"public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) {{ return input.flatten({axis}); }}";
-            var scanned = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+            var scanned = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(source, CompilerTestSource.Float32("input")));
             Assert.True(scanned.IsSuccess, FormatDiagnostics(scanned.Diagnostics));
             var torchStep = Assert.IsType<CompilerOnnxStep>(Assert.Single(scanned.Value!.Operations));
             Assert.Equal((long?)axis, Assert.IsType<Onnxify.Flatten>(torchStep.Node).Axis);
@@ -104,7 +105,7 @@ public sealed class ShapeCompilerTests
         Assert.Equal(expected, ExecuteGenerated(generated, values, model));
 
         const string source = "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) { return input.permute(new long[] { 1, 2, 0 }); }";
-        var scanned = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var scanned = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(source, CompilerTestSource.Float32("input")));
         Assert.True(scanned.IsSuccess, FormatDiagnostics(scanned.Diagnostics));
         var torchStep = Assert.IsType<CompilerOnnxStep>(Assert.Single(scanned.Value!.Operations));
         Assert.IsType<Onnxify.Transpose>(torchStep.Node);
@@ -128,7 +129,7 @@ public sealed class ShapeCompilerTests
         Assert.Contains(rankMismatch.Diagnostics, static diagnostic => diagnostic.Message.Contains("input tensor rank", StringComparison.Ordinal));
 
         const string source = "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input, long axis) { return input.permute(new long[] { 0, axis, 2 }); }";
-        var scanned = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var scanned = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(source, CompilerTestSource.Float32("input")));
         Assert.False(scanned.IsSuccess);
         Assert.Contains(scanned.Diagnostics, static diagnostic => diagnostic.Severity == CompilerDiagnosticSeverity.Error);
     }
@@ -154,7 +155,7 @@ public sealed class ShapeCompilerTests
         Assert.Equal(expected, ExecuteGenerated(generated, values, model));
 
         const string source = "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) { return input.view(new long[] { 6, 4 }); }";
-        var scanned = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var scanned = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(source, CompilerTestSource.Float32("input")));
         Assert.True(scanned.IsSuccess, FormatDiagnostics(scanned.Diagnostics));
         var torchStep = Assert.IsType<CompilerOnnxStep>(Assert.Single(scanned.Value!.Operations));
         Assert.IsType<Onnxify.Reshape>(torchStep.Node);
@@ -219,7 +220,7 @@ public sealed class ShapeCompilerTests
         Assert.Equal(expected, ExecuteGenerated(generated, values, model));
 
         const string source = "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) { return input.unsqueeze(1); }";
-        var scanned = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var scanned = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(source, CompilerTestSource.Float32("input")));
         Assert.True(scanned.IsSuccess, FormatDiagnostics(scanned.Diagnostics));
         var torchStep = Assert.IsType<CompilerOnnxStep>(Assert.Single(scanned.Value!.Operations));
         Assert.IsType<Onnxify.Unsqueeze>(torchStep.Node);
@@ -251,7 +252,7 @@ public sealed class ShapeCompilerTests
         Assert.Equal(expected, ExecuteGenerated(generated, values, model, [2, 1, 4]));
 
         const string source = "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) { return input.squeeze(1); }";
-        var scanned = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var scanned = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(source, CompilerTestSource.Float32("input")));
         Assert.False(scanned.IsSuccess);
         Assert.Contains(scanned.Diagnostics, static diagnostic => diagnostic.Severity == CompilerDiagnosticSeverity.Error
             && diagnostic.Message.Contains("known input rank", StringComparison.Ordinal));
@@ -310,7 +311,7 @@ public sealed class ShapeCompilerTests
         Assert.Equal(expected, ExecuteGenerated(generated, values, model, [1, 3, 4]));
 
         const string source = "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) { return input.expand(new long[] { 2, 3, 4 }); }";
-        var scanned = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var scanned = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(source, CompilerTestSource.Float32("input")));
         Assert.True(scanned.IsSuccess, FormatDiagnostics(scanned.Diagnostics));
         var torchStep = Assert.IsType<CompilerOnnxStep>(Assert.Single(scanned.Value!.Operations));
         Assert.IsType<Onnxify.Expand>(torchStep.Node);
@@ -343,7 +344,7 @@ public sealed class ShapeCompilerTests
         Assert.Equal(expected, ExecuteGenerated(generated, values, model));
 
         const string source = "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) { return input.repeat(new long[] { 1, 2, 1 }); }";
-        var scanned = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var scanned = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(source, CompilerTestSource.Float32("input")));
         Assert.True(scanned.IsSuccess, FormatDiagnostics(scanned.Diagnostics));
         var torchStep = Assert.IsType<CompilerOnnxStep>(Assert.Single(scanned.Value!.Operations));
         Assert.IsType<Onnxify.Tile>(torchStep.Node);
@@ -376,7 +377,7 @@ public sealed class ShapeCompilerTests
         Assert.Equal(expected, ExecuteGenerated(generated, values, model));
 
         const string source = "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) { return input.slice(1, 1, 3, 1); }";
-        var scanned = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var scanned = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(source, CompilerTestSource.Float32("input")));
         Assert.True(scanned.IsSuccess, FormatDiagnostics(scanned.Diagnostics));
         var torchStep = Assert.IsType<CompilerOnnxStep>(Assert.Single(scanned.Value!.Operations));
         Assert.IsType<Onnxify.Slice>(torchStep.Node);
@@ -410,7 +411,8 @@ public sealed class ShapeCompilerTests
         Assert.Equal(expected, ExecuteGenerated(generated, [left, right], model, [[2, 2], [2, 2]]));
 
         const string source = "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor left, global::TorchSharp.torch.Tensor right) { return torch.cat(new global::TorchSharp.torch.Tensor[] { left, right }, 1); }";
-        var scanned = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var scanned = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(
+            source, CompilerTestSource.Float32("left"), CompilerTestSource.Float32("right")));
         Assert.True(scanned.IsSuccess, FormatDiagnostics(scanned.Diagnostics));
         var torchStep = Assert.IsType<CompilerOnnxStep>(Assert.Single(scanned.Value!.Operations));
         Assert.IsType<Onnxify.Concat>(torchStep.Node);
@@ -447,7 +449,7 @@ public sealed class ShapeCompilerTests
         Assert.Equal(expected, generatedValues);
 
         const string source = "public (global::TorchSharp.torch.Tensor, global::TorchSharp.torch.Tensor) forward(global::TorchSharp.torch.Tensor input) { return torch.split(input, new long[] { 1, 3 }, 1); }";
-        var scanned = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var scanned = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(source, CompilerTestSource.Float32("input")));
         Assert.True(scanned.IsSuccess, FormatDiagnostics(scanned.Diagnostics));
         var torchStep = Assert.IsType<CompilerOnnxStep>(Assert.Single(scanned.Value!.Operations));
         Assert.IsType<Onnxify.Split>(torchStep.Node);

@@ -100,8 +100,9 @@ public sealed class ArithmeticCompilerTests
             "Max" or "Min" => $"return left.{csharpOperator}(right);",
             _ => $"return left {csharpOperator} right;",
         };
-        var torchTree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(
-            $"public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor left, global::TorchSharp.torch.Tensor right) {{ {torchSource} }}"));
+        var torchTree = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(
+            $"public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor left, global::TorchSharp.torch.Tensor right) {{ {torchSource} }}",
+            CompilerTestSource.Float32("left"), CompilerTestSource.Float32("right")));
         Assert.True(torchTree.IsSuccess, FormatDiagnostics(torchTree.Diagnostics));
         var torchOperation = Assert.IsType<CompilerOnnxStep>(Assert.Single(torchTree.Value!.Operations));
         Assert.Equal(onnxOperation.Descriptor, torchOperation.Descriptor);
@@ -117,7 +118,7 @@ public sealed class ArithmeticCompilerTests
         // Torch converter case: third_party/onnxscript/tests/function_libs/torch_lib/ops_test_data.py (aten_add).
         // ONNX runtime case: third_party/onnxruntime/onnxruntime/test/providers/cpu/math/element_wise_ops_test.cc (Add_Broadcast_0x1).
         const string source = "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) { return input + 2f; }";
-        var imported = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var imported = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(source, CompilerTestSource.Float32("input")));
         Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
         Assert.Single(imported.Value!.Initializers);
         var emitted = Compiler.GenerateOnnx(imported.Value);
@@ -135,7 +136,7 @@ public sealed class ArithmeticCompilerTests
         // Torch converter case: third_party/onnxscript/tests/function_libs/torch_lib/ops_test_data.py (aten_add).
         // ONNX Runtime case: third_party/onnxruntime/onnxruntime/test/providers/cpu/math/element_wise_ops_test.cc (Add_Broadcast_0x1).
         const string source = "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) { return input.add(2f); }";
-        var imported = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var imported = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(source, CompilerTestSource.Float32("input")));
         Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
         var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations));
         Assert.Equal("Add", operation.Descriptor.Name);
@@ -153,7 +154,7 @@ public sealed class ArithmeticCompilerTests
         // TorchLib converter cases: third_party/onnxscript/onnxscript/function_libs/torch_lib/ops/special.py::aten_special_xlogy (Tensor, Scalar_Self, Scalar_Other).
         var inputValues = scalarFirst ? new[] { 2f, float.NaN, 4f } : new[] { -2f, 0f, 4f };
         var source = $"public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) {{ return {expression}; }}";
-        var tree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var tree = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(source, CompilerTestSource.Float32("input")));
 
         Assert.True(tree.IsSuccess, FormatDiagnostics(tree.Diagnostics));
         var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(tree.Value!.Operations));
@@ -201,7 +202,7 @@ public sealed class ArithmeticCompilerTests
         // TorchLib converter case: third_party/onnxscript/tests/function_libs/torch_lib/ops_test_data.py::nn.functional.relu6.
         const string source = "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) { return torch.nn.functional.relu6(input); }";
         var inputValues = new[] { -2f, -0f, 0.5f, 6f, 9f };
-        var tree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var tree = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(source, CompilerTestSource.Float32("input")));
 
         Assert.True(tree.IsSuccess, FormatDiagnostics(tree.Diagnostics));
         var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(tree.Value!.Operations));
@@ -249,7 +250,7 @@ public sealed class ArithmeticCompilerTests
         // Torch converter cases: third_party/onnxscript/tests/function_libs/torch_lib/ops_test_data.py (aten_add, aten_sub, aten_mul, aten_div, aten_pow).
         // ONNX Runtime semantics: third_party/onnxruntime/onnxruntime/test/providers/cpu/math/element_wise_ops_test.cc (Add, Sub, Mul, Div, Pow scalar broadcasting cases).
         var source = $"public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) {{ {returnStatement} }}";
-        var imported = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var imported = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(source, CompilerTestSource.Float32("input")));
 
         Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
         Assert.Single(imported.Value!.Initializers);
@@ -373,7 +374,8 @@ public sealed class ArithmeticCompilerTests
         Assert.Equal(expected, ExecuteOnnx(onnxModel, leftValues, leftShape, rightValues, rightShape));
 
         const string source = "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor left, global::TorchSharp.torch.Tensor right) { return left + right; }";
-        var torchTree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var torchTree = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(
+            source, CompilerTestSource.Float32("left"), CompilerTestSource.Float32("right")));
         Assert.True(torchTree.IsSuccess, FormatDiagnostics(torchTree.Diagnostics));
         Assert.Equal(
             Assert.IsType<CompilerOnnxStep>(onnxTree.Value!.Operations.Single()).Descriptor,
@@ -777,7 +779,7 @@ public sealed class ArithmeticCompilerTests
         Assert.False(imported.IsSuccess);
         Assert.Contains(imported.Diagnostics, diagnostic =>
             diagnostic.Code == CompilerDiagnosticCodes.Unsupported
-            && diagnostic.Message.Contains("output element type must match its base", StringComparison.Ordinal));
+            && diagnostic.Message.Contains("output element type must match its input", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -1568,7 +1570,7 @@ public sealed class ArithmeticCompilerTests
     public void RoundWithDecimalsLowersAndRoundTrips(long decimals, float[] inputValues, float[] expectedValues)
     {
         var source = $"public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) {{ return torch.round(input, decimals: {decimals}); }}";
-        var tree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var tree = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithFloat32TensorInputs(source));
         Assert.True(tree.IsSuccess, FormatDiagnostics(tree.Diagnostics));
         var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(tree.Value!.Operations));
         Assert.Equal("RoundDecimals", operation.Descriptor.Name);
@@ -1597,7 +1599,7 @@ public sealed class ArithmeticCompilerTests
     [Fact]
     public void RoundWithZeroDecimalsUsesStandardOnnxRound()
     {
-        var tree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(
+        var tree = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithFloat32TensorInputs(
             "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) { return torch.round(input, decimals: 0); }"));
         Assert.True(tree.IsSuccess, FormatDiagnostics(tree.Diagnostics));
         Assert.Equal("Round", Assert.IsType<CompilerOnnxStep>(Assert.Single(tree.Value!.Operations)).Descriptor.Name);
@@ -2358,7 +2360,7 @@ public sealed class ArithmeticCompilerTests
         // Torch converter case: third_party/onnxscript/tests/function_libs/torch_lib/ops_test_data.py (trunc), exercised by ops_test.py::test_output_match_opinfo_.
         // ONNX Runtime semantics: third_party/onnxruntime/onnxruntime/test/providers/cpu/math/element_wise_ops_test.cc (ModOpTest.Fmod_float_mixed_sign).
         const string source = "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) { return input.trunc(); }";
-        var tree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var tree = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithFloat32TensorInputs(source));
         Assert.True(tree.IsSuccess, FormatDiagnostics(tree.Diagnostics));
         var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(tree.Value!.Operations));
         Assert.Equal("Trunc", operation.Descriptor.Name);
@@ -2563,7 +2565,7 @@ public sealed class ArithmeticCompilerTests
     public void CompositePatternsRejectChangedConnectionsAndAttributes()
     {
         const string unarySource = "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) { return torch.log1p(input); }";
-        var unaryTree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(unarySource));
+        var unaryTree = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithFloat32TensorInputs(unarySource));
         Assert.True(unaryTree.IsSuccess, FormatDiagnostics(unaryTree.Diagnostics));
         var unaryModel = Compiler.GenerateOnnx(unaryTree.Value!);
         Assert.True(unaryModel.IsSuccess, FormatDiagnostics(unaryModel.Diagnostics));
@@ -2576,7 +2578,7 @@ public sealed class ArithmeticCompilerTests
             static operation => operation.Descriptor.Name == "Log1p");
 
         const string binarySource = "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor left, global::TorchSharp.torch.Tensor right) { return torch.logaddexp(left, right); }";
-        var binaryTree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(binarySource));
+        var binaryTree = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithFloat32TensorInputs(binarySource));
         Assert.True(binaryTree.IsSuccess, FormatDiagnostics(binaryTree.Diagnostics));
         var binaryModel = Compiler.GenerateOnnx(binaryTree.Value!);
         Assert.True(binaryModel.IsSuccess, FormatDiagnostics(binaryModel.Diagnostics));
@@ -2595,7 +2597,7 @@ public sealed class ArithmeticCompilerTests
         // Torch converter case: third_party/onnxscript/tests/function_libs/torch_lib/ops_test_data.py (TorchLibOpInfo("remainder", core_ops.aten_remainder)).
         // ONNX Runtime cases: third_party/onnxruntime/onnxruntime/test/providers/cpu/math/element_wise_ops_test.cc (ModOpTest.Int32_mixed_sign and ModOpTest.Int32_mod_bcast).
         const string source = "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor left, global::TorchSharp.torch.Tensor right) { return left.remainder(right); }";
-        var imported = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var imported = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithFloat32TensorInputs(source));
         Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
         var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations));
         Assert.Equal("Mod", operation.Descriptor.Name);
@@ -2631,7 +2633,7 @@ public sealed class ArithmeticCompilerTests
         foreach (var testCase in cases)
         {
             var source = $"public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) {{ return {testCase.Call}; }}";
-            var tree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+            var tree = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithFloat32TensorInputs(source));
             Assert.True(tree.IsSuccess, FormatDiagnostics(tree.Diagnostics));
             var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(tree.Value!.Operations));
             Assert.Equal("Mod", operation.Descriptor.Name);
@@ -2709,7 +2711,7 @@ public sealed class ArithmeticCompilerTests
         // Torch converter case: third_party/onnxscript/tests/function_libs/torch_lib/ops_test_data.py (TorchLibOpInfo("fmod", core_ops.aten_fmod)).
         // ONNX Runtime kernel: third_party/onnxruntime/onnxruntime/test/providers/cpu/math/element_wise_ops_test.cc (ModOpTest).
         const string source = "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor left, global::TorchSharp.torch.Tensor right) { return torch.fmod(left, right); }";
-        var imported = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var imported = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithFloat32TensorInputs(source));
         Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
         var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations));
         Assert.Equal("Fmod", operation.Descriptor.Name);
@@ -2744,7 +2746,7 @@ public sealed class ArithmeticCompilerTests
 
         foreach (var testCase in cases)
         {
-            var tree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(
+            var tree = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithFloat32TensorInputs(
                 $"public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) {{ return {testCase.Call}; }}"));
             Assert.True(tree.IsSuccess, FormatDiagnostics(tree.Diagnostics));
             var emitted = Compiler.GenerateOnnx(tree.Value!);
@@ -3016,7 +3018,11 @@ public sealed class ArithmeticCompilerTests
         AssertClose(expectedValues, ExecuteWhereModule(source, conditions, leftValues, rightValues));
 
         const string torchSource = "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor condition, global::TorchSharp.torch.Tensor left, global::TorchSharp.torch.Tensor right) { return torch.where(condition, left, right); }";
-        var torchTree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(torchSource));
+        var torchTree = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(
+            torchSource,
+            CompilerTestSource.Boolean("condition"),
+            CompilerTestSource.Float32("left"),
+            CompilerTestSource.Float32("right")));
         Assert.True(torchTree.IsSuccess, FormatDiagnostics(torchTree.Diagnostics));
         var torchOperation = Assert.IsType<CompilerOnnxStep>(Assert.Single(torchTree.Value!.Operations));
         Assert.Equal(operation.Descriptor, torchOperation.Descriptor);
@@ -3046,7 +3052,7 @@ public sealed class ArithmeticCompilerTests
         Assert.Equal([1L, -2L, 3L], ExecuteGeneratedCastModule(generated, [1.9f, -2.2f, 3.8f]));
 
         const string torchSource = "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) { return input.to_type(torch.ScalarType.Int64); }";
-        var torchTree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(torchSource));
+        var torchTree = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithFloat32TensorInputs(torchSource));
         Assert.True(torchTree.IsSuccess, FormatDiagnostics(torchTree.Diagnostics));
         var torchOperation = Assert.IsType<CompilerOnnxStep>(Assert.Single(torchTree.Value!.Operations));
         Assert.Equal(onnxOperation.Descriptor, torchOperation.Descriptor);
@@ -3070,7 +3076,7 @@ public sealed class ArithmeticCompilerTests
     public void CastScalarTypeTargetsRoundTripThroughOnnx(string targetType, long onnxType)
     {
         var source = $"public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) {{ return input.to_type(torch.ScalarType.{targetType}); }}";
-        var scanned = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var scanned = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithFloat32TensorInputs(source));
         Assert.True(scanned.IsSuccess, FormatDiagnostics(scanned.Diagnostics));
         var emitted = Compiler.GenerateOnnx(scanned.Value!);
         Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
@@ -3098,7 +3104,7 @@ public sealed class ArithmeticCompilerTests
     {
         // TorchLib schema alias: third_party/onnxscript/onnxscript/function_libs/torch_lib/ops/core.py::aten_mul.
         var source = "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor left, global::TorchSharp.torch.Tensor right) { return torch.multiply(left, right); }";
-        var tree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var tree = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithFloat32TensorInputs(source));
 
         Assert.True(tree.IsSuccess, FormatDiagnostics(tree.Diagnostics));
         Assert.Equal("Mul", Assert.IsType<CompilerOnnxStep>(Assert.Single(tree.Value!.Operations)).Descriptor.Name);
@@ -3126,7 +3132,7 @@ public sealed class ArithmeticCompilerTests
     {
         // TorchLib schemas: third_party/onnxscript/onnxscript/function_libs/torch_lib/ops/core.py::aten_sub and aten_div aliases.
         var source = $"public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor left, global::TorchSharp.torch.Tensor right) {{ return {expression}; }}";
-        var tree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var tree = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithFloat32TensorInputs(source));
 
         Assert.True(tree.IsSuccess, FormatDiagnostics(tree.Diagnostics));
         Assert.Equal(mappingName, Assert.IsType<CompilerOnnxStep>(Assert.Single(tree.Value!.Operations)).Descriptor.Name);
@@ -3220,7 +3226,7 @@ public sealed class ArithmeticCompilerTests
         // TorchLib converter cases: third_party/onnxscript/onnxscript/function_libs/torch_lib/ops/core.py and special.py (aten_exp2, aten_log1p, aten_log10, aten_log2, aten_deg2rad, aten_rad2deg, aten_rsqrt, aten_frac, aten_special_erfc, aten_special_expm1, aten_special_sinc).
         // ONNX Runtime cases: third_party/onnxruntime/onnxruntime/test/providers/cpu/math/element_wise_ops_test.cc (MathOpTest.Pow_Float, MathOpTest.Log, MathOpTest.Exp_float, MathOpTest.Abs, MathOpTest.Floor, MathOpTest.Sign, MathOpTest.Mul, MathOpTest.Sub).
         var source = $"public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) {{ return {torchExpression}; }}";
-        var tree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var tree = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithFloat32TensorInputs(source));
 
         Assert.True(tree.IsSuccess, FormatDiagnostics(tree.Diagnostics));
         var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(tree.Value!.Operations));
@@ -3899,7 +3905,9 @@ public sealed class ArithmeticCompilerTests
 
         var emitted = Compiler.GenerateOnnx(computation);
         Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
-        var cast = Assert.IsType<Onnxify.Cast>(Assert.Single(emitted.Value!.Graph.Nodes));
+        var cast = Assert.IsType<Onnxify.Cast>(emitted.Value!.Graph.Nodes[0]);
+        var alias = Assert.Single(emitted.Value.Graph.Nodes.Skip(1));
+        Assert.Equal("Identity", alias.OpType);
         Assert.Equal(7, cast.To);
     }
 
@@ -3991,7 +3999,7 @@ public sealed class ArithmeticCompilerTests
             _ => new[] { 2f, 1f, 100f, float.PositiveInfinity, float.NegativeInfinity },
         };
         var source = $"public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor left, global::TorchSharp.torch.Tensor right) {{ return {torchExpression}; }}";
-        var tree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var tree = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithFloat32TensorInputs(source));
 
         Assert.True(tree.IsSuccess, FormatDiagnostics(tree.Diagnostics));
         var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(tree.Value!.Operations));
@@ -4137,7 +4145,7 @@ public sealed class ArithmeticCompilerTests
         var firstValues = new[] { 2f, 4f, 6f };
         var secondValues = new[] { 1f, 2f, 3f };
         var source = $"public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input, global::TorchSharp.torch.Tensor first, global::TorchSharp.torch.Tensor second) {{ return {torchExpression}; }}";
-        var tree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var tree = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithFloat32TensorInputs(source));
 
         Assert.True(tree.IsSuccess, FormatDiagnostics(tree.Diagnostics));
         var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(tree.Value!.Operations));
@@ -4939,7 +4947,7 @@ public sealed class ArithmeticCompilerTests
         Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
         var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations));
         Assert.Equal("BitwiseNot", operation.Descriptor.Name);
-        Assert.Equal(CompilerOperationCapability.ImportOnly, operation.Descriptor.Capability);
+        Assert.Equal(CompilerOperationCapability.Bidirectional, operation.Descriptor.Capability);
         var emitted = Compiler.GenerateOnnx(imported.Value);
         Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
         Assert.Equal(values.Select(static value => ~value), ExecuteOnnxInt32Unary(emitted.Value!, values));
@@ -5122,7 +5130,7 @@ public sealed class ArithmeticCompilerTests
         Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
         var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations));
         Assert.Equal("BitwiseNot", operation.Descriptor.Name);
-        Assert.Equal(CompilerOperationCapability.ImportOnly, operation.Descriptor.Capability);
+        Assert.Equal(CompilerOperationCapability.Bidirectional, operation.Descriptor.Capability);
         var expected = values.Select(static value => ~value).ToArray();
         var emitted = Compiler.GenerateOnnx(imported.Value);
         Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
@@ -5494,7 +5502,7 @@ public sealed class ArithmeticCompilerTests
         var endValues = new[] { 2f, 5f, -2f };
         var weightValues = new[] { 0.25f, 0.5f, 0.75f };
         const string source = "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor start, global::TorchSharp.torch.Tensor end, global::TorchSharp.torch.Tensor weight) { return torch.lerp(start, end, weight); }";
-        var tree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var tree = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithFloat32TensorInputs(source));
 
         Assert.True(tree.IsSuccess, FormatDiagnostics(tree.Diagnostics));
         var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(tree.Value!.Operations));
@@ -5603,7 +5611,7 @@ public sealed class ArithmeticCompilerTests
         var startValues = new[] { -2f, 1f, 4f };
         var endValues = new[] { 2f, 5f, -2f };
         const string source = "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor start, global::TorchSharp.torch.Tensor end) { return torch.lerp(start, end, 0.25f); }";
-        var tree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var tree = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithFloat32TensorInputs(source));
 
         Assert.True(tree.IsSuccess, FormatDiagnostics(tree.Diagnostics));
         Assert.Single(tree.Value!.Initializers);
@@ -5693,7 +5701,7 @@ public sealed class ArithmeticCompilerTests
         AssertClose(expectedValues, ExecuteGeneratedUnaryModule(generated, inputValues));
 
         var expression = onnxName == "Neg" ? "-input" : $"input.{torchMethod}()";
-        var torchTree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(
+        var torchTree = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithFloat32TensorInputs(
             $"public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) {{ return {expression}; }}"));
         Assert.True(torchTree.IsSuccess, FormatDiagnostics(torchTree.Diagnostics));
         var torchOperation = Assert.IsType<CompilerOnnxStep>(Assert.Single(torchTree.Value!.Operations));
@@ -5713,7 +5721,7 @@ public sealed class ArithmeticCompilerTests
         var expected = eagerOutput.data<float>().ToArray();
 
         var torchSource = "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) { return input.sign(); }";
-        var scanned = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(torchSource));
+        var scanned = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithFloat32TensorInputs(torchSource));
         Assert.True(scanned.IsSuccess, FormatDiagnostics(scanned.Diagnostics));
         var generated = Compiler.GenerateSourceCode(scanned.Value!);
         Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));

@@ -124,6 +124,16 @@ internal sealed class AddOperator() : BinaryArithmeticOperator<Onnxify.Add>("Add
         OnnxNode node,
         IReadOnlyDictionary<string, CompilerType> knownTypes)
     {
+        var inputTypeError = ValidateKnownInputElementTypes(
+            node,
+            knownTypes,
+            RealOrUInt8CpuTypes,
+            "the ONNXScript TorchSharp converter and ONNX Runtime CPU kernel intersection does not include this type.");
+        if (inputTypeError is not null)
+        {
+            return inputTypeError;
+        }
+
         var broadcastError = base.ValidateOnnxNode(node, knownTypes);
         if (broadcastError is not null)
         {

@@ -116,7 +116,10 @@ public sealed class BooleanPointwiseCompilerTests
         Assert.True(expected.SequenceEqual(ExecuteGeneratedModule(generatedSource, leftValues, rightValues)));
 
         var torchSource = CreateTorchSource(torchName);
-        var torchTree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(torchSource));
+        var torchTree = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(
+            torchSource,
+            CompilerTestSource.Float32("left"),
+            CompilerTestSource.Float32("right")));
         Assert.True(torchTree.IsSuccess, FormatDiagnostics(torchTree.Diagnostics));
         var torchStep = Assert.IsType<CompilerOnnxStep>(Assert.Single(torchTree.Value!.Operations));
         Assert.Equal(onnxStep.Descriptor, torchStep.Descriptor);
@@ -152,7 +155,10 @@ public sealed class BooleanPointwiseCompilerTests
         var leftValues = new[] { 1f, 4f, 3f, 5f, 2f, 6f };
         var rightValues = new[] { 1f, 3f, 7f };
         var expected = Broadcast(leftValues, rightValues, comparison);
-        var tree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(CreateTorchSource(torchName)));
+        var tree = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(
+            CreateTorchSource(torchName),
+            CompilerTestSource.Float32("left"),
+            CompilerTestSource.Float32("right")));
 
         Assert.True(tree.IsSuccess, FormatDiagnostics(tree.Diagnostics));
         Assert.Equal(onnxName, Assert.IsType<CompilerOnnxStep>(Assert.Single(tree.Value!.Operations)).Descriptor.Name);
@@ -352,7 +358,9 @@ public sealed class BooleanPointwiseCompilerTests
         // TorchLib converter cases: third_party/onnxscript/tests/function_libs/torch_lib/ops_test_data.py (aten_gt, aten_lt, aten_eq scalar overloads).
         var values = new[] { -1f, 2f, 3f, 5f };
         var source = $"public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) {{ return {expression}; }}";
-        var imported = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var imported = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(
+            source,
+            CompilerTestSource.Float32("input")));
 
         Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
         var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations));
@@ -943,7 +951,9 @@ public sealed class BooleanPointwiseCompilerTests
         Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
 
         var torchSource = $"public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) {{ return input.{opType.ToLowerInvariant()}(); }}";
-        var scanned = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(torchSource));
+        var scanned = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(
+            torchSource,
+            CompilerTestSource.Float32("input")));
         Assert.True(scanned.IsSuccess, FormatDiagnostics(scanned.Diagnostics));
         var scannedStep = Assert.IsType<CompilerOnnxStep>(Assert.Single(scanned.Value!.Operations));
         var importedStep = Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations));
@@ -1512,7 +1522,10 @@ public sealed class BooleanPointwiseCompilerTests
         foreach (var testCase in cases)
         {
             var source = $"public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor condition, global::TorchSharp.torch.Tensor values) {{ return {testCase.Call}; }}";
-            var imported = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+            var imported = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(
+                source,
+                CompilerTestSource.Boolean("condition"),
+                CompilerTestSource.Float32("values")));
             Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
             var generated = Compiler.GenerateOnnx(imported.Value!);
             Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
@@ -1537,7 +1550,10 @@ public sealed class BooleanPointwiseCompilerTests
         // Torch converter: third_party/onnxscript/onnxscript/function_libs/torch_lib/ops/core.py::aten_masked_fill.
         // Runtime: third_party/onnxruntime/onnxruntime/test/providers/cpu/tensor/where_op_test.cc.
         const string source = "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor values, global::TorchSharp.torch.Tensor condition) { return values.masked_fill(condition, 2f); }";
-        var imported = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var imported = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(
+            source,
+            CompilerTestSource.Float32("values"),
+            CompilerTestSource.Boolean("condition")));
         Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
         var generated = Compiler.GenerateSourceCode(imported.Value!);
         Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
@@ -1600,7 +1616,10 @@ public sealed class BooleanPointwiseCompilerTests
         Assert.True(expected.SequenceEqual(ExecuteGeneratedModule(generatedSource, leftValues, rightValues)));
 
         var torchSource = CreateTorchSource(torchName);
-        var torchTree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(torchSource));
+        var torchTree = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(
+            torchSource,
+            CompilerTestSource.Boolean("left"),
+            CompilerTestSource.Boolean("right")));
         Assert.True(torchTree.IsSuccess, FormatDiagnostics(torchTree.Diagnostics));
         var torchStep = Assert.IsType<CompilerOnnxStep>(Assert.Single(torchTree.Value!.Operations));
         Assert.Equal(onnxStep.Descriptor, torchStep.Descriptor);
@@ -1635,6 +1654,35 @@ public sealed class BooleanPointwiseCompilerTests
             "Not",
             inputValues,
             expected);
+    }
+
+    [Fact]
+    public void LogicalNotCastsNumericInputToBooleanLikeTorchLib()
+    {
+        // TorchLib: third_party/onnxscript/onnxscript/function_libs/torch_lib/ops/core.py::aten_logical_not.
+        // ONNX Runtime: third_party/onnxruntime/onnxruntime/core/providers/cpu/math/element_wise_ops.cc (Cast and Not).
+        var inputValues = new[] { 0f, 1f, -2f, float.NaN };
+        var expected = new[] { true, false, false, false };
+        const string source = "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) { return torch.logical_not(input); }";
+        var tree = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(
+            source,
+            CompilerTestSource.Float32("input")));
+
+        Assert.True(tree.IsSuccess, FormatDiagnostics(tree.Diagnostics));
+        Assert.Equal(CompilerElementType.Float32,
+            Assert.IsType<CompilerTensorType>(Assert.Single(tree.Value!.Inputs).Type).ElementType);
+        Assert.Equal(["Cast", "Not"], tree.Value.Operations
+            .OfType<CompilerOnnxStep>()
+            .Select(static operation => operation.Descriptor.Name));
+
+        var emitted = Compiler.GenerateOnnx(tree.Value);
+        Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+        Assert.Equal(["Cast", "Not"], emitted.Value!.Graph.Nodes.Select(static node => node.OpType));
+        Assert.Equal(expected, ExecuteOnnxUnary(emitted.Value, inputValues));
+
+        var generated = Compiler.GenerateSourceCode(tree.Value);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        Assert.Equal(expected, ExecuteGeneratedUnaryModule(generated, inputValues));
     }
 
     [Fact]
@@ -1686,8 +1734,9 @@ public sealed class BooleanPointwiseCompilerTests
         Assert.Equal(expected, ExecuteOnnxUnary(model, inputValues));
 
         var sourceCall = opType == "IsNaN" ? "torch.isnan(input)" : "torch.isinf(input)";
-        var scanned = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(
-            $"public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) {{ return {sourceCall}; }}"));
+        var scanned = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(
+            $"public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) {{ return {sourceCall}; }}",
+            CompilerTestSource.Float64("input")));
         Assert.True(scanned.IsSuccess, FormatDiagnostics(scanned.Diagnostics));
         Assert.Equal(importedStep.Descriptor, Assert.IsType<CompilerOnnxStep>(Assert.Single(scanned.Value!.Operations)).Descriptor);
         var emitted = Compiler.GenerateOnnx(scanned.Value);
@@ -1730,7 +1779,7 @@ public sealed class BooleanPointwiseCompilerTests
         Assert.True(source.IsSuccess, FormatDiagnostics(source.Diagnostics));
         Assert.Equal(expected, ExecuteGeneratedUnaryModule(source, values));
 
-        var torchTree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(
+        var torchTree = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithFloat32TensorInputs(
             "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) { return torch.isfinite(input); }"));
         Assert.True(torchTree.IsSuccess, FormatDiagnostics(torchTree.Diagnostics));
         Assert.Equal(step.Descriptor, Assert.IsType<CompilerOnnxStep>(Assert.Single(torchTree.Value!.Operations)).Descriptor);
@@ -1842,7 +1891,10 @@ public sealed class BooleanPointwiseCompilerTests
         var rightValues = new[] { 100.0005f, 2.01f, float.NegativeInfinity, 10f, 1e-9f, float.NaN };
         var expected = new[] { true, false, true, true, true, false };
         var source = $"public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor left, global::TorchSharp.torch.Tensor right) {{ return left.isclose({arguments}); }}";
-        var torchTree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var torchTree = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(
+            source,
+            CompilerTestSource.Float32("left"),
+            CompilerTestSource.Float32("right")));
         Assert.True(torchTree.IsSuccess, FormatDiagnostics(torchTree.Diagnostics));
         var emitted = Compiler.GenerateOnnx(torchTree.Value!);
         Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
@@ -2193,7 +2245,15 @@ public sealed class BooleanPointwiseCompilerTests
         Assert.Equal(expected, ExecuteGeneratedUnaryModule(generatedSource, inputValues));
 
         var torchSource = $"public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) {{ return {torchExpression}; }}";
-        var torchTree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(torchSource));
+        var sourceElementType = typeof(TInput) switch
+        {
+            Type type when type == typeof(bool) => CompilerElementType.Boolean,
+            Type type when type == typeof(double) => CompilerElementType.Float64,
+            _ => CompilerElementType.Float32,
+        };
+        var torchTree = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(
+            torchSource,
+            ("input", sourceElementType)));
         Assert.True(torchTree.IsSuccess, FormatDiagnostics(torchTree.Diagnostics));
         var torchStep = Assert.IsType<CompilerOnnxStep>(Assert.Single(torchTree.Value!.Operations));
         Assert.Equal(onnxStep.Descriptor, torchStep.Descriptor);

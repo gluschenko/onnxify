@@ -63,7 +63,10 @@ public sealed class ActivationCompilerTests
                 + " }";
         }
 
-        var torchTree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(source));
+        var inputContracts = onnxName == "PRelu"
+            ? new[] { CompilerTestSource.Float32("input"), CompilerTestSource.Float32("slope") }
+            : new[] { CompilerTestSource.Float32("input") };
+        var torchTree = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(source, inputContracts));
         Assert.True(torchTree.IsSuccess, FormatDiagnostics(torchTree.Diagnostics));
         var torchComputationTree = Assert.IsType<CompilerComputationTree>(torchTree.Value);
         var torchOperation = Assert.IsType<CompilerOnnxStep>(torchComputationTree.Operations.Single());

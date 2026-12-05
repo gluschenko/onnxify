@@ -143,6 +143,104 @@ SomeMethod(
 );
 ```
 
+- Keep short calls with up to three arguments on one line when they fit, including constructor initializers such as `: base(name)`.
+- For method and constructor invocations with more than three arguments, name every argument and put each argument on its own line. Put the trailing closing parenthesis on its own line, followed by the call's semicolon or enclosing delimiter.
+- For method and constructor declarations with more than three parameters, put each parameter on its own line and put the closing parenthesis on its own line.
+
+- When a multi-line invocation is a tuple element, prefer keeping the tuple opener with its first element and put both closing parentheses together after the invocation arguments, as `)),`. If the tuple itself is formatted vertically, put the invocation and tuple closes on separate lines. Keep simple single-line invocations together with their tuple close, for example `("bn", BatchNorm2d(16)),`.
+
+Preferred nested invocation style:
+
+```csharp
+_features = Sequential(
+    ("stem",
+        Sequential(
+            ("conv", Conv2d(
+                inputChannels: 3,
+                outputChannels: 16,
+                kernel_size: 3,
+                stride: 2,
+                padding: 1
+            )),
+            ("bn", BatchNorm2d(16)),
+            ("relu6", ReLU6())
+        )
+    ),
+    ("flatten", Flatten())
+);
+```
+
+Use the same layout for constructor declarations and constructor initializers:
+
+```csharp
+public MiniMobileNet(
+    string name,
+    int numClasses,
+    long inputChannels,
+    long featureChannels
+) : base(name)
+{
+    _features = Sequential(
+        ("stem", ConvBnReLU6(
+            inputChannels: inputChannels,
+            outputChannels: featureChannels,
+            stride: 2,
+            kernelSize: 3,
+            padding: 1
+        )),
+        ("block1", DepthwiseSeparableBlock(featureChannels, featureChannels * 2, stride: 1))
+    );
+    _classifier = Linear(featureChannels * 2, numClasses);
+}
+
+var model = new MiniMobileNet(
+    name: "mini_mobilenet",
+    numClasses: 10,
+    inputChannels: 3,
+    featureChannels: 32
+);
+```
+
+Apply it to method declarations and nested method calls as well:
+
+```csharp
+private static Module<Tensor, Tensor> ConvBnReLU6(
+    long inputChannels,
+    long outputChannels,
+    long stride,
+    long kernelSize,
+    long padding
+)
+{
+    return Sequential(
+        ("conv", Conv2d(
+            inputChannels: inputChannels,
+            outputChannels: outputChannels,
+            kernel_size: kernelSize,
+            stride: stride,
+            padding: padding
+        )),
+        ("bn", BatchNorm2d(outputChannels)),
+        ("relu6", ReLU6())
+    );
+}
+```
+
+Alternative when the tuple itself is laid out vertically:
+
+```csharp
+(
+    "conv",
+    Conv2d(
+        inputChannels: inputChannels,
+        outputChannels: outputChannels,
+        kernel_size: kernelSize,
+        stride: stride,
+        padding: padding
+    )
+),
+```
+
 Avoid this style when using vertical argument layout:
 
 ```csharp

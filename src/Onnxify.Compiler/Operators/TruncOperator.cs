@@ -14,7 +14,7 @@ internal sealed class TruncOperator : CompilerOperator
 
     public override IReadOnlyList<string> AttributeNames { get; } = [];
 
-    public override Type NodeType => typeof(OnnxNode);
+    public override Type NodeType => typeof(CompilerTruncNode);
 
     public override IReadOnlyCollection<CompilerTorchSharpForm> TorchSharpForms { get; } =
     [
@@ -59,7 +59,7 @@ internal sealed class TruncOperator : CompilerOperator
         IEnumerable<CompilerAttribute>? attributes = null,
         CompilerSourceSpan? span = null)
     {
-        var node = new OnnxNode(
+        var node = new CompilerTruncNode(
             name,
             OnnxName,
             OnnxDomain,
@@ -144,3 +144,13 @@ internal sealed class TruncOperator : CompilerOperator
                 }));
     }
 }
+
+internal sealed class CompilerTruncNode(
+    string name,
+    string opType,
+    string domain,
+    string docString,
+    IEnumerable<IOnnxGraphEdge> inputs,
+    IEnumerable<IOnnxGraphEdge> outputs,
+    IEnumerable<OnnxAttribute> attributes
+) : OnnxNode(name, opType, domain, docString, inputs, outputs, attributes);
