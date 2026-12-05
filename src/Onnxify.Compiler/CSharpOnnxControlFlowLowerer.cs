@@ -1,4 +1,5 @@
 using Onnxify;
+using Onnxify.Compiler.Operators;
 
 namespace Onnxify.Compiler;
 
@@ -10,6 +11,7 @@ internal sealed class CSharpOnnxControlFlowLowerer
     private readonly List<CompilerDiagnostic> _diagnostics;
     private readonly string? _caller;
     private readonly Dictionary<string, CompilerType> _types;
+    private readonly Dictionary<string, CompilerType> _emittedValueTypes;
     private readonly Dictionary<CompilerInvocationExpression, IReadOnlyList<string>> _invocationOutputs = [];
     private int _sequence;
 
@@ -26,6 +28,7 @@ internal sealed class CSharpOnnxControlFlowLowerer
         _types = tree.Inputs.Concat(tree.Outputs).Concat(tree.IntermediateValues)
             .GroupBy(value => value.Name, StringComparer.Ordinal)
             .ToDictionary(group => group.Key, group => group.First().Type, StringComparer.Ordinal);
+        _emittedValueTypes = new Dictionary<string, CompilerType>(_types, StringComparer.Ordinal);
     }
 
     public void Lower()
@@ -589,6 +592,64 @@ internal sealed class CSharpOnnxControlFlowLowerer
             args.AddRange(invocation.Arguments.Take(argumentInputs).Select(argument => LowerExpression(argument, graph, environment)));
         }
 
+        if (mapping.OnnxName == "FloorDivide")
+        {
+            var leftType = GetTensorElementType(args[0], environment);
+            var rightType = GetTensorElementType(args[1], environment);
+            if (leftType is null || rightType is null || leftType != rightType)
+            {
+                throw Unsupported(invocation, "TorchSharp floor_divide requires matching, statically known tensor element types.");
+            }
+
+            var output = Next("floor_divide");
+            FloorDivideOperator.AddOnnxNodes(
+                graph,
+                output,
+                args[0],
+                args[1],
+                output,
+                leftType.Value,
+                invocation.Span,
+                suffix => Next($"floor_divide_{suffix}"));
+            _emittedValueTypes[output] = new CompilerTensorType(leftType.Value, dimensions: null);
+            var floorDivideResult = new[] { output };
+            _invocationOutputs.Add(invocation, floorDivideResult);
+            return floorDivideResult;
+        }
+
+        if (mapping.OnnxName is "BitwiseAnd" or "BitwiseOr" or "BitwiseXor" or "BitwiseNot")
+        {
+            var leftType = GetTensorElementType(args[0], environment);
+            var rightType = args.Count > 1 ? GetTensorElementType(args[1], environment) : leftType;
+            if (leftType is null || rightType is null || leftType != rightType)
+            {
+                throw Unsupported(invocation, $"TorchSharp {mapping.OnnxName} requires matching, statically known tensor element types.");
+            }
+
+            if (leftType == CompilerElementType.Boolean)
+            {
+                var logicalName = mapping.OnnxName switch
+                {
+                    "BitwiseAnd" => "And",
+                    "BitwiseOr" => "Or",
+                    "BitwiseXor" => "Xor",
+                    "BitwiseNot" => "Not",
+                    _ => throw new InvalidOperationException(),
+                };
+                if (!CompilerOperatorRegistry.TryGetOnnx(string.Empty, logicalName, out var logicalMapping)
+                    || logicalMapping is null)
+                {
+                    throw Unsupported(invocation, $"Boolean lowering for '{mapping.OnnxName}' has no ONNX logical operator.");
+                }
+                mapping = logicalMapping;
+            }
+            else if (leftType is not (CompilerElementType.Int8 or CompilerElementType.Int16
+                or CompilerElementType.Int32 or CompilerElementType.Int64 or CompilerElementType.UInt8))
+            {
+                throw Unsupported(invocation, $"TorchSharp {mapping.OnnxName} does not support tensor element type '{leftType}'.");
+            }
+        }
+
         var outputCount = isLstm ? 3 : mapping.MinimumOutputCount;
         var outputs = Enumerable.Range(0, outputCount)
             .Select(_ => new CompilerValueReference(Next("value")))
@@ -644,6 +705,14 @@ internal sealed class CSharpOnnxControlFlowLowerer
                 if (arg is CompilerLiteralExpression literal)
                     attrs.Add(new CompilerAttribute(attributeName, literal.Literal));
             }
+
+            if (mapping.OnnxName == "Cast"
+                && mapping.GetTorchSharpOutputElementType(invocation) is { } castElementType)
+            {
+                attrs.Add(new CompilerAttribute(
+                    "to",
+                    new CompilerSignedIntegerLiteral(CompilerElementType.Int64, GetOnnxTypeCode(castElementType))));
+            }
         }
 
         var operationInputs = args.Take(isLstm ? 4 : isReduceSum ? args.Count : mapping.InputCount)
@@ -666,6 +735,17 @@ internal sealed class CSharpOnnxControlFlowLowerer
 
         var operation = mapping.CreateNode(Next(mapping.OnnxName), operationInputs, outputs, attributes: attrs, span: invocation.Span);
         graph.AddNode(operation.Node);
+        var inferredInputType = args.Select(argument => GetTensorType(argument, environment))
+            .FirstOrDefault(static type => type is not null);
+        var inferredOutputElementType = mapping.GetTorchSharpOutputElementType(invocation) ?? mapping.OutputElementType
+            ?? (inferredInputType as CompilerTensorType)?.ElementType;
+        if (inferredOutputElementType is { } inferredElementType)
+        {
+            foreach (var output in outputs)
+            {
+                _emittedValueTypes[output.Name] = new CompilerTensorType(inferredElementType, dimensions: null);
+            }
+        }
         IReadOnlyList<string> result = outputs.Select(output => output.Name).ToArray();
         if (batchFirst)
         {
@@ -695,6 +775,39 @@ internal sealed class CSharpOnnxControlFlowLowerer
         _invocationOutputs.Add(invocation, result);
         return result;
     }
+
+    private CompilerElementType? GetTensorElementType(string valueName, IReadOnlyDictionary<string, Binding> environment)
+    {
+        return GetTensorType(valueName, environment) is CompilerTensorType tensorType
+            && tensorType.ElementType != CompilerElementType.Unknown
+                ? tensorType.ElementType
+                : null;
+    }
+
+    private CompilerType? GetTensorType(string valueName, IReadOnlyDictionary<string, Binding> environment)
+    {
+        if (_emittedValueTypes.TryGetValue(valueName, out var emittedType)) return emittedType;
+        if (_types.TryGetValue(valueName, out var declaredType)) return declaredType;
+        var binding = environment.Values.FirstOrDefault(candidate => string.Equals(candidate.Name, valueName, StringComparison.Ordinal));
+        return binding?.Type;
+    }
+
+    private static long GetOnnxTypeCode(CompilerElementType elementType) => elementType switch
+    {
+        CompilerElementType.Float32 => 1,
+        CompilerElementType.UInt8 => 2,
+        CompilerElementType.Int8 => 3,
+        CompilerElementType.Int16 => 5,
+        CompilerElementType.Int32 => 6,
+        CompilerElementType.Int64 => 7,
+        CompilerElementType.Boolean => 9,
+        CompilerElementType.Float16 => 10,
+        CompilerElementType.Float64 => 11,
+        CompilerElementType.BFloat16 => 16,
+        _ => throw new CompilerConversionException(
+            CompilerDiagnosticCodes.Unsupported,
+            $"Compiler element type '{elementType}' has no supported ONNX Cast code."),
+    };
 
     private static long ReadIntegerArgument(CompilerInvocationExpression invocation, int index, string name) =>
         invocation.Arguments.ElementAtOrDefault(index) is CompilerLiteralExpression

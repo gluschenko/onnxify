@@ -86,6 +86,20 @@ internal sealed class TorchSharpOperatorScanContext
         return false;
     }
 
+    public bool TryGetTensorElementType(CompilerExpression expression, out CompilerElementType elementType)
+    {
+        if (expression is CompilerReferenceExpression reference
+            && Inputs.FirstOrDefault(input => string.Equals(input.Name, reference.Name, StringComparison.Ordinal))?.Type
+                is CompilerTensorType tensorType)
+        {
+            elementType = tensorType.ElementType;
+            return elementType != CompilerElementType.Unknown;
+        }
+
+        elementType = CompilerElementType.Unknown;
+        return false;
+    }
+
     public float RequireNumericLiteral(CompilerExpression expression, string parameterName)
     {
         if (expression is CompilerLiteralExpression literal)

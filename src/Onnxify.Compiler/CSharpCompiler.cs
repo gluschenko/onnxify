@@ -587,7 +587,7 @@ internal sealed class CompiledModuleMethodRewriter : CSharpSyntaxRewriter
 internal sealed class CSharpSyntaxScanner
 {
     private static readonly CompilerType _defaultTensorType = new CompilerTensorType(
-        CompilerElementType.Float32,
+        CompilerElementType.Unknown,
         dimensions: null);
 
     private readonly string _document;
@@ -619,6 +619,13 @@ internal sealed class CSharpSyntaxScanner
         ValidateNoDynamicModuleDispatch(method);
         var body = ScanBody(method);
         (inputs, outputs) = ApplyOperatorTypeContracts(body, inputs, outputs);
+        var inferredTypes = InferTypeEnvironment(body, inputs, outputs);
+        outputs = outputs.Select(output => inferredTypes.TryGetValue(output.Name, out var inferredOutputType)
+                && inferredOutputType is CompilerTensorType { ElementType: not CompilerElementType.Unknown }
+            ? new CompilerScanValue(output.Name, inferredOutputType, output.NameNode, output.CSharpTypeName)
+            : output)
+            .ToArray();
+        inferredTypes = InferTypeEnvironment(body, inputs, outputs);
         var builder = CreateBuilder(method, descriptor);
         RegisterValueContracts(builder, inputs, outputs);
         RegisterStateMetadata(builder, descriptor);
@@ -628,7 +635,8 @@ internal sealed class CSharpSyntaxScanner
             body: body,
             inputs: inputs,
             outputs: outputs,
-            descriptor: descriptor);
+            descriptor: descriptor,
+            inferredTypes: inferredTypes);
         var helperBlocks = AddHelperBlocks(builder, helperMethods);
 
         if (!TryLowerMappedOperation(method, body, inputs, outputs, helperBlocks, builder))
@@ -946,6 +954,31 @@ internal sealed class CSharpSyntaxScanner
         if (!TryGetStaticReturnExpression(body, out var returnExpression) || returnExpression is null)
         {
             return (inputs, outputs);
+        }
+
+        if (outputs.Count == 1
+            && outputs[0].Type is CompilerTensorType { ElementType: CompilerElementType.Unknown })
+        {
+            CompilerType? inferredOutputType = returnExpression switch
+            {
+                CompilerInvocationExpression outputInvocation
+                    when TryInferInvocationTensorType(outputInvocation, out var invocationType) => invocationType,
+                CompilerReferenceExpression reference
+                    when inputs.FirstOrDefault(input => string.Equals(input.Name, reference.Name, StringComparison.Ordinal)) is { } input
+                    => input.Type,
+                _ => null,
+            };
+            if (inferredOutputType is not null)
+            {
+                outputs =
+                [
+                    new CompilerScanValue(
+                        outputs[0].Name,
+                        inferredOutputType,
+                        outputs[0].NameNode,
+                        outputs[0].CSharpTypeName),
+                ];
+            }
         }
 
         CompilerOperator? mapping;
@@ -1886,7 +1919,8 @@ internal sealed class CSharpSyntaxScanner
         CompilerBlockStatement body,
         IReadOnlyList<CompilerScanValue> inputs,
         IReadOnlyList<CompilerScanValue> outputs,
-        CompilerTorchSharpModuleDescriptor? descriptor
+        CompilerTorchSharpModuleDescriptor? descriptor,
+        IReadOnlyDictionary<string, CompilerType> inferredTypes
     )
     {
         var existing = new HashSet<string>(
@@ -1895,17 +1929,192 @@ internal sealed class CSharpSyntaxScanner
                 .Concat(descriptor?.StateMembers.Select(x => x.Name) ?? Array.Empty<string>()),
             StringComparer.Ordinal);
 
-        var knownTypes = inputs.Concat(outputs)
-            .ToDictionary(static value => value.Name, static value => value.Type, StringComparer.Ordinal);
-
         foreach (var declaration in FindDeclarations(body))
         {
             if (existing.Add(declaration.Name))
             {
-                var declaredType = InferDeclarationType(declaration, knownTypes);
+                var declaredType = inferredTypes.TryGetValue(declaration.Name, out var inferredType)
+                    ? inferredType
+                    : InferDeclarationType(declaration, inferredTypes);
                 builder.AddIntermediateValue(new CompilerValue(declaration.Name, declaredType, declaration.Span));
-                knownTypes[declaration.Name] = declaredType;
             }
+        }
+    }
+
+    private static Dictionary<string, CompilerType> InferTypeEnvironment(
+        CompilerBlockStatement body,
+        IReadOnlyList<CompilerScanValue> inputs,
+        IReadOnlyList<CompilerScanValue> outputs)
+    {
+        var types = inputs.Concat(outputs)
+            .GroupBy(static value => value.Name, StringComparer.Ordinal)
+            .ToDictionary(static group => group.Key, static group => group.First().Type, StringComparer.Ordinal);
+        InferStatement(body, types, outputs);
+        return types;
+    }
+
+    private static void InferStatement(
+        CompilerStatement statement,
+        Dictionary<string, CompilerType> types,
+        IReadOnlyList<CompilerScanValue> outputs)
+    {
+        switch (statement)
+        {
+            case CompilerBlockStatement block:
+                foreach (var child in block.Statements)
+                {
+                    InferStatement(child, types, outputs);
+                }
+                break;
+            case CompilerDeclarationStatement declaration:
+            {
+                var inferred = declaration.Initializer is null
+                    ? _defaultTensorType
+                    : InferExpressionType(declaration.Initializer, types);
+                if (declaration.DeclaredTypeName is { } declaredName
+                    && !string.Equals(declaredName, "var", StringComparison.Ordinal))
+                {
+                    var declaredType = InferType(declaredName);
+                    if (declaredType is not CompilerTensorType { ElementType: CompilerElementType.Unknown }
+                        || inferred is not CompilerTensorType { ElementType: not CompilerElementType.Unknown })
+                    {
+                        inferred = declaredType;
+                    }
+                }
+                types[declaration.Name] = inferred;
+                break;
+            }
+            case CompilerAssignmentStatement { Target: CompilerReferenceExpression target } assignment:
+                types[target.Name] = assignment.Operator == "="
+                    ? InferExpressionType(assignment.Value, types)
+                    : types.TryGetValue(target.Name, out var prior) ? prior : _defaultTensorType;
+                break;
+            case CompilerReturnStatement { Expression: not null } returnStatement:
+                IReadOnlyList<CompilerExpression> returned = returnStatement.Expression is CompilerTupleExpression tuple
+                    ? tuple.Items
+                    : [returnStatement.Expression];
+                for (var index = 0; index < Math.Min(returned.Count, outputs.Count); index++)
+                {
+                    var outputName = outputs[index].Name;
+                    if (types.TryGetValue(outputName, out var existingOutputType)
+                        && existingOutputType is CompilerTensorType { ElementType: CompilerElementType.Unknown })
+                    {
+                        types[outputName] = InferExpressionType(returned[index], types);
+                    }
+                }
+                break;
+            case CompilerRuntimeIfStatement conditional:
+            {
+                var before = new Dictionary<string, CompilerType>(types, StringComparer.Ordinal);
+                var whenTrue = new Dictionary<string, CompilerType>(before, StringComparer.Ordinal);
+                InferStatement(conditional.WhenTrue, whenTrue, outputs);
+                var whenFalse = new Dictionary<string, CompilerType>(before, StringComparer.Ordinal);
+                if (conditional.WhenFalse is not null)
+                {
+                    InferStatement(conditional.WhenFalse, whenFalse, outputs);
+                }
+                MergeTypeEnvironment(types, whenTrue, whenFalse);
+                break;
+            }
+            case CompilerStaticIfStatement conditional:
+                if (TryEvaluateStaticBoolean(conditional.Condition, out var condition))
+                {
+                    InferStatement(condition ? conditional.WhenTrue : conditional.WhenFalse ?? new CompilerBlockStatement([]), types, outputs);
+                }
+                else
+                {
+                    var before = new Dictionary<string, CompilerType>(types, StringComparer.Ordinal);
+                    var whenTrue = new Dictionary<string, CompilerType>(before, StringComparer.Ordinal);
+                    InferStatement(conditional.WhenTrue, whenTrue, outputs);
+                    var whenFalse = new Dictionary<string, CompilerType>(before, StringComparer.Ordinal);
+                    if (conditional.WhenFalse is not null) InferStatement(conditional.WhenFalse, whenFalse, outputs);
+                    MergeTypeEnvironment(types, whenTrue, whenFalse);
+                }
+                break;
+            case CompilerRuntimeLoopStatement loop:
+            {
+                var before = new Dictionary<string, CompilerType>(types, StringComparer.Ordinal);
+                var bodyTypes = new Dictionary<string, CompilerType>(before, StringComparer.Ordinal);
+                InferStatement(loop.Body, bodyTypes, outputs);
+                MergeTypeEnvironment(types, before, bodyTypes);
+                break;
+            }
+            case CompilerStaticForeachStatement loop:
+                InferStatement(loop.Body, types, outputs);
+                break;
+        }
+    }
+
+    private static void MergeTypeEnvironment(
+        Dictionary<string, CompilerType> destination,
+        IReadOnlyDictionary<string, CompilerType> first,
+        IReadOnlyDictionary<string, CompilerType> second)
+    {
+        foreach (var name in first.Keys.Union(second.Keys, StringComparer.Ordinal))
+        {
+            if (first.TryGetValue(name, out var firstType)
+                && second.TryGetValue(name, out var secondType)
+                && firstType.Equals(secondType))
+            {
+                destination[name] = firstType;
+            }
+            else if ((first.TryGetValue(name, out var firstCandidate) ? firstCandidate
+                : second.TryGetValue(name, out var secondCandidate) ? secondCandidate : null) is CompilerTensorType)
+            {
+                destination[name] = _defaultTensorType;
+            }
+        }
+    }
+
+    private static CompilerType InferExpressionType(
+        CompilerExpression expression,
+        IReadOnlyDictionary<string, CompilerType> types)
+    {
+        switch (expression)
+        {
+            case CompilerReferenceExpression reference:
+                return types.TryGetValue(reference.Name, out var referenceType) ? referenceType : _defaultTensorType;
+            case CompilerLiteralExpression { Literal: CompilerScalarLiteral literal }:
+                return new CompilerScalarType(literal.ElementType);
+            case CompilerInvocationExpression invocation:
+                if (TryInferInvocationTensorType(invocation, out var factoryType)) return factoryType;
+                if (CompilerOperatorRegistry.TryGetTorchSharpCall(invocation.Target, out var operatorMapping, out var receiver)
+                    && operatorMapping is not null)
+                {
+                    var resultElementType = operatorMapping.GetTorchSharpOutputElementType(invocation)
+                        ?? operatorMapping.OutputElementType;
+                    if (resultElementType is { } outputElementType)
+                    {
+                        return new CompilerTensorType(outputElementType, dimensions: null);
+                    }
+                    var source = (receiver is null ? Array.Empty<CompilerExpression>() : [receiver])
+                        .Concat(invocation.Arguments)
+                        .Select(argument => InferExpressionType(argument, types))
+                        .OfType<CompilerTensorType>()
+                        .FirstOrDefault();
+                    if (source is not null) return source;
+                }
+                return _defaultTensorType;
+            case CompilerBinaryExpression binary:
+                if (CompilerOperatorRegistry.TryGetTorchSharpBinaryOperator(binary.Operator, out var binaryMapping)
+                    && binaryMapping is not null && binaryMapping.OutputElementType is { } binaryOutputType)
+                {
+                    return new CompilerTensorType(binaryOutputType, dimensions: null);
+                }
+                return InferExpressionType(binary.Left, types);
+            case CompilerUnaryExpression unary:
+                if (CompilerOperatorRegistry.TryGetTorchSharpUnaryOperator(unary.Operator, out var unaryMapping)
+                    && unaryMapping is not null && unaryMapping.OutputElementType is { } unaryOutputType)
+                {
+                    return new CompilerTensorType(unaryOutputType, dimensions: null);
+                }
+                return InferExpressionType(unary.Expression, types);
+            case CompilerConditionalExpression conditional:
+                var whenTrue = InferExpressionType(conditional.WhenTrue, types);
+                var whenFalse = InferExpressionType(conditional.WhenFalse, types);
+                return whenTrue.Equals(whenFalse) ? whenTrue : _defaultTensorType;
+            default:
+                return _defaultTensorType;
         }
     }
 
@@ -1922,6 +2131,8 @@ internal sealed class CSharpSyntaxScanner
         return declaration.Initializer switch
         {
             CompilerReferenceExpression reference when knownTypes.TryGetValue(reference.Name, out var type) => type,
+            CompilerInvocationExpression invocation
+                when TryInferInvocationTensorType(invocation, out var invocationType) => invocationType,
             CompilerLiteralExpression { Literal: CompilerScalarLiteral literal } => new CompilerScalarType(literal.ElementType),
             CompilerBinaryExpression binary => InferDeclarationType(
                 new CompilerDeclarationStatement("__inferred", binary.Left), knownTypes),
@@ -1929,6 +2140,60 @@ internal sealed class CSharpSyntaxScanner
                 new CompilerDeclarationStatement("__inferred", unary.Expression), knownTypes),
             _ => _defaultTensorType,
         };
+    }
+
+    private static bool TryInferInvocationTensorType(
+        CompilerInvocationExpression invocation,
+        out CompilerType type)
+    {
+        type = _defaultTensorType;
+        var isTypeConversion = invocation.Target is CompilerMemberAccessExpression { MemberName: "to_type" or "to" };
+        var isTensorFactory = TryGetMemberPath(invocation.Target, out var targetPath)
+            && targetPath.StartsWith("torch.", StringComparison.Ordinal)
+            && targetPath is "torch.tensor" or "torch.zeros" or "torch.ones" or "torch.empty" or "torch.full";
+        if (!isTypeConversion && !isTensorFactory)
+        {
+            return false;
+        }
+
+        foreach (var argument in invocation.Arguments)
+        {
+            if (TryGetMemberPath(argument, out var scalarTypePath)
+                && scalarTypePath.StartsWith("torch.ScalarType.", StringComparison.Ordinal)
+                && TryGetElementTypeFromTorchScalarType(
+                    scalarTypePath.Substring("torch.ScalarType.".Length),
+                    out var elementType))
+            {
+                type = new CompilerTensorType(elementType, dimensions: null);
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool TryGetElementTypeFromTorchScalarType(
+        string scalarTypeName,
+        out CompilerElementType elementType)
+    {
+        elementType = scalarTypeName switch
+        {
+            "Bool" => CompilerElementType.Boolean,
+            "Int8" => CompilerElementType.Int8,
+            "Byte" or "UInt8" => CompilerElementType.UInt8,
+            "Int16" => CompilerElementType.Int16,
+            "UInt16" => CompilerElementType.UInt16,
+            "Int32" => CompilerElementType.Int32,
+            "UInt32" => CompilerElementType.UInt32,
+            "Int64" => CompilerElementType.Int64,
+            "UInt64" => CompilerElementType.UInt64,
+            "Float16" => CompilerElementType.Float16,
+            "BFloat16" => CompilerElementType.BFloat16,
+            "Float32" or "Float" => CompilerElementType.Float32,
+            "Float64" or "Double" => CompilerElementType.Float64,
+            _ => CompilerElementType.Unknown,
+        };
+        return elementType != CompilerElementType.Unknown;
     }
 
     private static IEnumerable<CompilerDeclarationStatement> FindDeclarations(CompilerStatement statement)

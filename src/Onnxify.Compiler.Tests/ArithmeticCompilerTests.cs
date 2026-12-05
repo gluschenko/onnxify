@@ -3671,7 +3671,7 @@ public sealed class ArithmeticCompilerTests
     }
 
     [Fact]
-    public void FloorDivideImportsFloatDivisionAndFloorAsExplicitOneWayMapping()
+    public void FloorDivideImportsFloatDivisionAndFloorAndReemitsOnnx()
     {
         // TorchLib: third_party/onnxscript/onnxscript/function_libs/torch_lib/ops/core.py::aten_floor_divide (floating branch).
         // ONNX Runtime: math/element_wise_ops_test.cc (Div and Floor).
@@ -3694,7 +3694,7 @@ public sealed class ArithmeticCompilerTests
         Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
         var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations));
         Assert.Equal("FloorDivide", operation.Descriptor.Name);
-        Assert.Equal(CompilerOperationCapability.ImportOnly, operation.Descriptor.Capability);
+        Assert.Equal(CompilerOperationCapability.Bidirectional, operation.Descriptor.Capability);
         var generated = Compiler.GenerateSourceCode(imported.Value);
         Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
         Assert.Contains("torch.floor_divide", generated.SourceCode(), StringComparison.Ordinal);
@@ -3704,7 +3704,10 @@ public sealed class ArithmeticCompilerTests
         var expected = new[] { -3f, -3f, -3f, -3f };
         AssertClose(expected, ExecuteOnnx(model, leftValues, [4], rightValues, [4]));
         AssertClose(expected, ExecuteGeneratedComposite(generated, [leftValues, rightValues], model));
-        Assert.False(Compiler.GenerateOnnx(imported.Value).IsSuccess);
+        var reemitted = Compiler.GenerateOnnx(imported.Value);
+        Assert.True(reemitted.IsSuccess, FormatDiagnostics(reemitted.Diagnostics));
+        Assert.Equal(["Div", "Floor"], reemitted.Value!.Graph.Nodes.Select(static node => node.OpType));
+        AssertClose(expected, ExecuteOnnx(reemitted.Value, leftValues, [4], rightValues, [4]));
     }
 
     [Fact]
@@ -3751,7 +3754,7 @@ public sealed class ArithmeticCompilerTests
         Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
         var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations));
         Assert.Equal("FloorDivide", operation.Descriptor.Name);
-        Assert.Equal(CompilerOperationCapability.ImportOnly, operation.Descriptor.Capability);
+        Assert.Equal(CompilerOperationCapability.Bidirectional, operation.Descriptor.Capability);
         var generated = Compiler.GenerateSourceCode(imported.Value);
         Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
         Assert.Contains("torch.floor_divide", generated.SourceCode(), StringComparison.Ordinal);
@@ -3783,6 +3786,11 @@ public sealed class ArithmeticCompilerTests
         using var torchRight = global::TorchSharp.torch.tensor(rightValues, [4L], dtype: global::TorchSharp.torch.ScalarType.Int32);
         using var torchExpected = global::TorchSharp.torch.floor_divide(torchLeft, torchRight);
         Assert.Equal(torchExpected.data<int>().ToArray(), expected);
+
+        var reemitted = Compiler.GenerateOnnx(imported.Value);
+        Assert.True(reemitted.IsSuccess, FormatDiagnostics(reemitted.Diagnostics));
+        Assert.Equal(10, reemitted.Value!.Graph.Nodes.Count);
+        Assert.Equal(expected, ExecuteOnnxElementwise(reemitted.Value, leftValues, rightValues));
     }
 
     [Fact]
@@ -3802,7 +3810,160 @@ public sealed class ArithmeticCompilerTests
         Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
         var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations));
         Assert.Equal("FloorDivide", operation.Descriptor.Name);
-        Assert.Equal(CompilerOperationCapability.ImportOnly, operation.Descriptor.Capability);
+        Assert.Equal(CompilerOperationCapability.Bidirectional, operation.Descriptor.Capability);
+        var reemitted = Compiler.GenerateOnnx(imported.Value);
+        Assert.True(reemitted.IsSuccess, FormatDiagnostics(reemitted.Diagnostics));
+        Assert.Equal("Div", Assert.Single(reemitted.Value!.Graph.Nodes).OpType);
+    }
+
+    [Theory]
+    [InlineData("BitwiseAnd", "And", "Boolean")]
+    [InlineData("BitwiseOr", "Or", "Boolean")]
+    [InlineData("BitwiseXor", "Xor", "Boolean")]
+    [InlineData("BitwiseNot", "Not", "Boolean")]
+    [InlineData("BitwiseAnd", "BitwiseAnd", "Int32")]
+    [InlineData("BitwiseOr", "BitwiseOr", "Int32")]
+    [InlineData("BitwiseXor", "BitwiseXor", "Int32")]
+    [InlineData("BitwiseNot", "BitwiseNot", "Int32")]
+    public void TypedTorchSharpBitwiseSourceSelectsLogicalOrIntegerOnnx(
+        string methodName,
+        string expectedOperator,
+        string elementTypeName)
+    {
+        // TorchLib: third_party/onnxscript/onnxscript/function_libs/torch_lib/ops/core.py bitwise converters.
+        // ONNX Runtime: third_party/onnxruntime/onnxruntime/core/providers/cpu/math/element_wise_ops.cc.
+        var elementType = elementTypeName switch
+        {
+            "Boolean" => CompilerElementType.Boolean,
+            "Int32" => CompilerElementType.Int32,
+            _ => throw new ArgumentOutOfRangeException(nameof(elementTypeName)),
+        };
+        var tree = Compiler.CreateTreeFromTorchSharp(CreateTypedSource(methodName, elementType));
+        Assert.True(tree.IsSuccess, FormatDiagnostics(tree.Diagnostics));
+        var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(tree.Value!.Operations));
+        Assert.Equal(expectedOperator, operation.Node.OpType);
+        Assert.Equal(CompilerOperationCapability.Bidirectional, operation.Descriptor.Capability);
+
+        var emitted = Compiler.GenerateOnnx(tree.Value);
+        Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+        Assert.Equal(expectedOperator, Assert.Single(emitted.Value!.Graph.Nodes).OpType);
+        if (elementType == CompilerElementType.Boolean)
+        {
+            var input = new[] { true, false, true, false };
+            var right = new[] { true, true, false, false };
+            var expected = methodName switch
+            {
+                "BitwiseAnd" => new[] { true, false, false, false },
+                "BitwiseOr" => new[] { true, true, true, false },
+                "BitwiseXor" => new[] { false, true, true, false },
+                _ => new[] { false, true, false, true },
+            };
+            Assert.Equal(expected, ExecuteOnnxElementwise(emitted.Value, input, methodName == "BitwiseNot" ? null : right));
+        }
+        else
+        {
+            var input = new[] { 10, 12, 7, 5 };
+            var right = new[] { 6, 5, 3, 2 };
+            var expected = methodName switch
+            {
+                "BitwiseAnd" => new[] { 2, 4, 3, 0 },
+                "BitwiseOr" => new[] { 14, 13, 7, 7 },
+                "BitwiseXor" => new[] { 12, 9, 4, 7 },
+                _ => new[] { -11, -13, -8, -6 },
+            };
+            Assert.Equal(expected, ExecuteOnnxElementwise(emitted.Value, input, methodName == "BitwiseNot" ? null : right));
+        }
+    }
+
+    [Fact]
+    public void CSharpExplicitTensorCastTypeFlowsThroughLocalAliasAndControlsOnnxOutput()
+    {
+        var tree = Compiler.CreateTreeFromTorchSharp(new CSharpTorchSharpSource(
+            """
+            public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input)
+            {
+                var typed = input.to_type(torch.ScalarType.Int64);
+                var alias = typed;
+                return alias;
+            }
+            """));
+
+        Assert.True(tree.IsSuccess, FormatDiagnostics(tree.Diagnostics));
+        var computation = tree.Value!;
+        Assert.Equal(CompilerElementType.Int64,
+            Assert.IsType<CompilerTensorType>(computation.IntermediateValues.Single(value => value.Name == "typed").Type).ElementType);
+        Assert.Equal(CompilerElementType.Int64,
+            Assert.IsType<CompilerTensorType>(computation.IntermediateValues.Single(value => value.Name == "alias").Type).ElementType);
+        Assert.Equal(CompilerElementType.Int64,
+            Assert.IsType<CompilerTensorType>(Assert.Single(computation.Outputs).Type).ElementType);
+
+        var emitted = Compiler.GenerateOnnx(computation);
+        Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+        var cast = Assert.IsType<Onnxify.Cast>(Assert.Single(emitted.Value!.Graph.Nodes));
+        Assert.Equal(7, cast.To);
+    }
+
+    [Theory]
+    [InlineData("FloorDivideFloat32", "Float32", "Div,Floor")]
+    [InlineData("FloorDivideFloat64", "Float64", "Div,Floor")]
+    [InlineData("FloorDivideInt32", "Int32", "Sign,Sign,Equal,Not,Mod,Cast,And,Cast,Div,Sub")]
+    [InlineData("FloorDivideUInt32", "UInt32", "Div")]
+    public void TypedTorchSharpFloorDivideSourceEmitsAndReimportsDtypeSpecificOnnx(
+        string methodName,
+        string elementTypeName,
+        string expectedOperatorsCsv)
+    {
+        // TorchLib: third_party/onnxscript/onnxscript/function_libs/torch_lib/ops/core.py::aten_floor_divide.
+        // ONNX Runtime: third_party/onnxruntime/onnxruntime/core/providers/cpu/math/element_wise_ops_test.cc (Div and Floor).
+        var elementType = elementTypeName switch
+        {
+            "Float32" => CompilerElementType.Float32,
+            "Float64" => CompilerElementType.Float64,
+            "Int32" => CompilerElementType.Int32,
+            "UInt32" => CompilerElementType.UInt32,
+            _ => throw new ArgumentOutOfRangeException(nameof(elementTypeName)),
+        };
+        var tree = Compiler.CreateTreeFromTorchSharp(CreateTypedSource(methodName, elementType));
+        Assert.True(tree.IsSuccess, FormatDiagnostics(tree.Diagnostics));
+        var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(tree.Value!.Operations));
+        Assert.Equal("FloorDivide", operation.Descriptor.Name);
+        Assert.Equal(CompilerOperationCapability.Bidirectional, operation.Descriptor.Capability);
+
+        var emitted = Compiler.GenerateOnnx(tree.Value);
+        Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+        Assert.Equal(expectedOperatorsCsv.Split(','), emitted.Value!.Graph.Nodes.Select(static node => node.OpType));
+
+        var reimported = Compiler.CreateTreeFromOnnx(emitted.Value);
+        Assert.True(reimported.IsSuccess, FormatDiagnostics(reimported.Diagnostics));
+        Assert.Equal("FloorDivide", Assert.Single(reimported.Value!.Operations.OfType<CompilerOnnxStep>()).Descriptor.Name);
+        var reemitted = Compiler.GenerateOnnx(reimported.Value);
+        Assert.True(reemitted.IsSuccess, FormatDiagnostics(reemitted.Diagnostics));
+        Assert.Equal(expectedOperatorsCsv.Split(','), reemitted.Value!.Graph.Nodes.Select(static node => node.OpType));
+
+        if (elementType == CompilerElementType.Float32)
+        {
+            var left = new[] { -7f, 7f, -7.5f, 7.5f };
+            var right = new[] { 3f, -3f, 3f, -3f };
+            AssertClose(new[] { -3f, -3f, -3f, -3f }, ExecuteOnnxElementwise(emitted.Value, left, right));
+        }
+        else if (elementType == CompilerElementType.Int32)
+        {
+            var left = new[] { -7, 7, -6, 6 };
+            var right = new[] { 3, -3, 3, -3 };
+            Assert.Equal(new[] { -3, -3, -2, -2 }, ExecuteOnnxElementwise(emitted.Value, left, right));
+        }
+    }
+
+    [Fact]
+    public void DtypeDependentSourceOperatorRejectsUnknownInputTypes()
+    {
+        var source = new CSharpTorchSharpSource(
+            "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor left, global::TorchSharp.torch.Tensor right) => torch.floor_divide(left, right);");
+        var tree = Compiler.CreateTreeFromTorchSharp(source);
+
+        Assert.False(tree.IsSuccess);
+        Assert.Contains(tree.Diagnostics, diagnostic => diagnostic.Code == CompilerDiagnosticCodes.Unsupported
+            && diagnostic.Message.Contains("statically known tensor element types", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -4367,7 +4528,7 @@ public sealed class ArithmeticCompilerTests
         Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
         var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations));
         Assert.Equal(opType, operation.Descriptor.Name);
-        Assert.Equal(CompilerOperationCapability.ImportOnly, operation.Descriptor.Capability);
+        Assert.Equal(CompilerOperationCapability.Bidirectional, operation.Descriptor.Capability);
 
         var emitted = Compiler.GenerateOnnx(imported.Value);
         Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
@@ -4649,7 +4810,7 @@ public sealed class ArithmeticCompilerTests
         Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
         var operation = Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations));
         Assert.Equal(opType, operation.Descriptor.Name);
-        Assert.Equal(CompilerOperationCapability.ImportOnly, operation.Descriptor.Capability);
+        Assert.Equal(CompilerOperationCapability.Bidirectional, operation.Descriptor.Capability);
         var emitted = Compiler.GenerateOnnx(imported.Value);
         Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
         Assert.Equal(opType, Assert.Single(emitted.Value!.Graph.Nodes).OpType);
@@ -7232,6 +7393,51 @@ public sealed class ArithmeticCompilerTests
         yield return MetadataReference.CreateFromFile(typeof(global::TorchSharp.torch.Tensor).Assembly.Location);
     }
 
+    private static CSharpTorchSharpSource CreateTypedSource(string methodName, CompilerElementType elementType)
+    {
+        var moduleType = typeof(TypedOperatorSourceFixture);
+        var method = moduleType.GetMethod(methodName)!;
+        var dimensions = new CompilerDimension[] { new CompilerFixedDimension(4) };
+        var tensorType = new CompilerTensorType(elementType, dimensions);
+        var inputNames = methodName == "BitwiseNot" ? new[] { "input" } : new[] { "left", "right" };
+        var descriptor = new CompilerTorchSharpModuleDescriptor(
+            moduleType.Assembly.Location,
+            moduleType.FullName!,
+            methodName,
+            method.MetadataToken,
+            inputs: inputNames.Select(name => new CompilerTorchSharpValueDescriptor(name, tensorType)),
+            outputs: [new CompilerTorchSharpValueDescriptor("output", tensorType)]);
+        return new CSharpTorchSharpSource(descriptor);
+    }
+
+    private static T[] ExecuteOnnxElementwise<T>(OnnxModel model, T[] leftValues, T[]? rightValues = null)
+        where T : unmanaged
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"onnxify-elementwise-{Guid.NewGuid():N}.onnx");
+        try
+        {
+            model.Save(path, overwrite: true);
+            using var session = new InferenceSession(path);
+            var inputValues = new List<NamedOnnxValue>
+            {
+                NamedOnnxValue.CreateFromTensor(
+                    rightValues is null ? "input" : "left",
+                    new DenseTensor<T>(leftValues, [leftValues.Length])),
+            };
+            if (rightValues is not null)
+            {
+                inputValues.Add(NamedOnnxValue.CreateFromTensor("right", new DenseTensor<T>(rightValues, [rightValues.Length])));
+            }
+
+            using var results = session.Run(inputValues);
+            return results.Single().AsTensor<T>().ToArray();
+        }
+        finally
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+    }
+
     private static string FormatDiagnostics(IReadOnlyList<CompilerDiagnostic> diagnostics) =>
         string.Join(Environment.NewLine, diagnostics.Select(static diagnostic => $"{diagnostic.Severity} {diagnostic.Code}: {diagnostic.Message}"));
 
@@ -7278,5 +7484,17 @@ public sealed class ArithmeticCompilerTests
 
         var result = (2f / MathF.Sqrt(MathF.PI)) * sum;
         return result;
+    }
+
+    private sealed class TypedOperatorSourceFixture
+    {
+        public global::TorchSharp.torch.Tensor BitwiseAnd(global::TorchSharp.torch.Tensor left, global::TorchSharp.torch.Tensor right) => global::TorchSharp.torch.bitwise_and(left, right);
+        public global::TorchSharp.torch.Tensor BitwiseOr(global::TorchSharp.torch.Tensor left, global::TorchSharp.torch.Tensor right) => global::TorchSharp.torch.bitwise_or(left, right);
+        public global::TorchSharp.torch.Tensor BitwiseXor(global::TorchSharp.torch.Tensor left, global::TorchSharp.torch.Tensor right) => global::TorchSharp.torch.bitwise_xor(left, right);
+        public global::TorchSharp.torch.Tensor BitwiseNot(global::TorchSharp.torch.Tensor input) => global::TorchSharp.torch.bitwise_not(input);
+        public global::TorchSharp.torch.Tensor FloorDivideFloat32(global::TorchSharp.torch.Tensor left, global::TorchSharp.torch.Tensor right) => global::TorchSharp.torch.floor_divide(left, right);
+        public global::TorchSharp.torch.Tensor FloorDivideFloat64(global::TorchSharp.torch.Tensor left, global::TorchSharp.torch.Tensor right) => global::TorchSharp.torch.floor_divide(left, right);
+        public global::TorchSharp.torch.Tensor FloorDivideInt32(global::TorchSharp.torch.Tensor left, global::TorchSharp.torch.Tensor right) => global::TorchSharp.torch.floor_divide(left, right);
+        public global::TorchSharp.torch.Tensor FloorDivideUInt32(global::TorchSharp.torch.Tensor left, global::TorchSharp.torch.Tensor right) => global::TorchSharp.torch.floor_divide(left, right);
     }
 }

@@ -36,7 +36,7 @@ internal abstract class BitwiseBinaryOperator<TNode>(string name, string methodN
         CompilerElementType.UInt8,
     ];
 
-    public override CompilerOperationCapability Capability => CompilerOperationCapability.ImportOnly;
+    public override CompilerOperationCapability Capability => CompilerOperationCapability.Bidirectional;
 
     protected override string PrintTorchSharp(TNode node, CompilerSourceSpan? span)
     {
@@ -47,9 +47,58 @@ internal abstract class BitwiseBinaryOperator<TNode>(string name, string methodN
 
     public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
     {
-        throw context.Unsupported(
-            expression,
-            $"TorchSharp {OnnxName} export is not enabled because the source scanner cannot specialize integer bitwise and Boolean logical lowering by runtime tensor dtype.");
+        var operands = expression switch
+        {
+            CompilerBinaryExpression binary => new[] { binary.Left, binary.Right },
+            CompilerInvocationExpression => (context.Receiver is null
+                    ? Array.Empty<CompilerExpression>()
+                    : [context.Receiver])
+                .Concat(context.Invocation?.Arguments ?? Array.Empty<CompilerExpression>())
+                .ToArray(),
+            _ => Array.Empty<CompilerExpression>(),
+        };
+        if (operands.Length != 2)
+        {
+            throw context.Unsupported(expression, $"TorchSharp {OnnxName} export requires two tensor operands.");
+        }
+
+        if (!context.TryGetTensorElementType(operands[0], out var leftType)
+            || !context.TryGetTensorElementType(operands[1], out var rightType))
+        {
+            throw context.Unsupported(expression, $"TorchSharp {OnnxName} export requires statically known tensor element types.");
+        }
+
+        if (leftType != rightType)
+        {
+            throw context.Unsupported(expression, $"TorchSharp {OnnxName} requires matching tensor element types; found '{leftType}' and '{rightType}'.");
+        }
+
+        if (leftType == CompilerElementType.Boolean)
+        {
+            var logicalName = OnnxName switch
+            {
+                "BitwiseAnd" => "And",
+                "BitwiseOr" => "Or",
+                "BitwiseXor" => "Xor",
+                _ => throw new InvalidOperationException($"Unexpected Boolean bitwise operation '{OnnxName}'."),
+            };
+            if (!CompilerOperatorRegistry.TryGetOnnx(string.Empty, logicalName, out var logicalOperator)
+                || logicalOperator is null)
+            {
+                throw context.Unsupported(expression, $"Boolean lowering for '{OnnxName}' has no registered ONNX logical operator.");
+            }
+
+            context.AddOperation(logicalOperator, operands.Select(static operand => new CompilerValueReference(((CompilerReferenceExpression)operand).Name)), span: expression.Span);
+            return true;
+        }
+
+        if (!SUPPORTED_INPUT_TYPES.Contains(leftType))
+        {
+            throw context.Unsupported(expression, $"TorchSharp {OnnxName} does not support tensor element type '{leftType}'.");
+        }
+
+        context.AddOperation(this, operands.Select(static operand => new CompilerValueReference(((CompilerReferenceExpression)operand).Name)), span: expression.Span);
+        return true;
     }
 
     public override string? ValidateOnnxNode(OnnxNode node, IReadOnlyDictionary<string, CompilerType> knownTypes)
@@ -93,7 +142,7 @@ internal sealed class BitwiseNotOperator() : UnaryOperator<Onnxify.BitwiseNot>("
         CompilerElementType.UInt8,
     ];
 
-    public override CompilerOperationCapability Capability => CompilerOperationCapability.ImportOnly;
+    public override CompilerOperationCapability Capability => CompilerOperationCapability.Bidirectional;
 
     protected override string PrintTorchSharp(Onnxify.BitwiseNot node, CompilerSourceSpan? span)
     {
@@ -102,9 +151,37 @@ internal sealed class BitwiseNotOperator() : UnaryOperator<Onnxify.BitwiseNot>("
 
     public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
     {
-        throw context.Unsupported(
-            expression,
-            "TorchSharp bitwise_not export is not enabled because the source scanner cannot specialize integer bitwise and Boolean logical lowering by runtime tensor dtype.");
+        var operand = expression switch
+        {
+            CompilerUnaryExpression unary => unary.Expression,
+            CompilerInvocationExpression invocation when invocation.Arguments.Count == 1 => invocation.Arguments[0],
+            CompilerInvocationExpression when context.Receiver is not null => context.Receiver,
+            _ => throw context.Unsupported(expression, "TorchSharp bitwise_not export requires one tensor operand."),
+        };
+        if (!context.TryGetTensorElementType(operand, out var elementType))
+        {
+            throw context.Unsupported(expression, "TorchSharp bitwise_not export requires a statically known tensor element type.");
+        }
+
+        if (elementType == CompilerElementType.Boolean)
+        {
+            if (!CompilerOperatorRegistry.TryGetOnnx(string.Empty, "Not", out var logicalNot)
+                || logicalNot is null)
+            {
+                throw context.Unsupported(expression, "Boolean bitwise_not lowering has no registered ONNX logical operator.");
+            }
+
+            context.AddOperation(logicalNot, [new CompilerValueReference(((CompilerReferenceExpression)operand).Name)], span: expression.Span);
+            return true;
+        }
+
+        if (!SUPPORTED_INPUT_TYPES.Contains(elementType))
+        {
+            throw context.Unsupported(expression, $"TorchSharp bitwise_not does not support tensor element type '{elementType}'.");
+        }
+
+        context.AddOperation(this, [context.RequireTensorReference(operand, OnnxName)], span: expression.Span);
+        return true;
     }
 
     public override string? ValidateOnnxNode(OnnxNode node, IReadOnlyDictionary<string, CompilerType> knownTypes)

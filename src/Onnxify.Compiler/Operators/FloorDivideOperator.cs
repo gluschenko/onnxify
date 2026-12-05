@@ -13,7 +13,7 @@ internal sealed class FloorDivideOperator() : TorchSharpCompositeOperator("Floor
         CompilerElementType.UInt8, CompilerElementType.UInt16, CompilerElementType.UInt32, CompilerElementType.UInt64,
     ];
 
-    public override CompilerOperationCapability Capability => CompilerOperationCapability.ImportOnly;
+    public override CompilerOperationCapability Capability => CompilerOperationCapability.Bidirectional;
     public override int MinimumInputCount => 2;
     public override int MaximumInputCount => 2;
     public override bool SupportsMultidirectionalBroadcast => true;
@@ -25,14 +25,130 @@ internal sealed class FloorDivideOperator() : TorchSharpCompositeOperator("Floor
 
     public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
     {
-        throw context.Unsupported(expression, "TorchSharp floor_divide export is not enabled because the source scanner cannot specialize the ONNX lowering by runtime tensor dtype.");
+        var operands = (context.Receiver is null
+                ? Array.Empty<CompilerExpression>()
+                : [context.Receiver])
+            .Concat(context.Invocation?.Arguments ?? Array.Empty<CompilerExpression>())
+            .ToArray();
+        if (operands.Length != 2
+            || !context.TryGetTensorElementType(operands[0], out var leftType)
+            || !context.TryGetTensorElementType(operands[1], out var rightType))
+        {
+            throw context.Unsupported(expression, "TorchSharp floor_divide export requires statically known tensor element types.");
+        }
+
+        if (leftType != rightType)
+        {
+            throw context.Unsupported(expression, $"TorchSharp floor_divide requires matching tensor element types; found '{leftType}' and '{rightType}'.");
+        }
+
+        if (!SupportedTensorInputTypes.Contains(leftType))
+        {
+            throw context.Unsupported(expression, $"TorchSharp floor_divide does not support tensor element type '{leftType}'.");
+        }
+
+        return base.TryScanTorchSharp(context, expression);
     }
 
     public override void PrintOnnx(OnnxGraph graph, CompilerOnnxStep operation)
     {
+        if (operation.Node.Inputs.Count != 2 || operation.Node.Outputs.Count != 1
+            || !TryGetElementType(graph, operation.Node.Inputs[0].Name, out var systemElementType))
+        {
+            throw Unsupported(operation.Span, "FloorDivide ONNX emission requires two typed tensor inputs and one output.");
+        }
 
-        throw Unsupported(operation.Span, "FloorDivide is import-only; TorchSharp export cannot specialize its lowering by runtime tensor dtype.");
+        var elementType = CompilerElementTypeMap.FromSystemType(systemElementType!);
+        AddOnnxNodes(
+            graph,
+            operation.Name,
+            operation.Node.Inputs[0].Name,
+            operation.Node.Inputs[1].Name,
+            operation.Node.Outputs[0].Name,
+            elementType,
+            operation.Span);
     }
+
+    internal static void AddOnnxNodes(
+        OnnxGraph graph,
+        string name,
+        string left,
+        string right,
+        string output,
+        CompilerElementType elementType,
+        CompilerSourceSpan? span = null,
+        Func<string, string>? allocateName = null)
+    {
+        var nodeSequence = 0;
+        if (elementType is CompilerElementType.Float32 or CompilerElementType.Float64)
+        {
+            Add("Div", [left, right], Name("div"));
+            Add("Floor", [Name("div")], output);
+            return;
+        }
+
+        if (elementType is CompilerElementType.UInt8 or CompilerElementType.UInt16
+            or CompilerElementType.UInt32 or CompilerElementType.UInt64)
+        {
+            Add("Div", [left, right], output);
+            return;
+        }
+
+        if (elementType is not (CompilerElementType.Int8 or CompilerElementType.Int16
+            or CompilerElementType.Int32 or CompilerElementType.Int64))
+        {
+            throw Unsupported(span, $"FloorDivide does not support tensor element type '{elementType}'.");
+        }
+
+        var signLeft = Name("sign_left");
+        var signRight = Name("sign_right");
+        var equalSigns = Name("equal_signs");
+        var differentSigns = Name("different_signs");
+        var remainder = Name("remainder");
+        var remainderNonZero = Name("remainder_nonzero");
+        var correctionCondition = Name("correction_condition");
+        var correction = Name("correction");
+        var quotient = Name("quotient");
+        Add("Sign", [left], signLeft);
+        Add("Sign", [right], signRight);
+        Add("Equal", [signLeft, signRight], equalSigns);
+        Add("Not", [equalSigns], differentSigns);
+        Add("Mod", [left, right], remainder);
+        Add("Cast", [remainder], remainderNonZero, [new CompilerAttribute("to", new CompilerSignedIntegerLiteral(CompilerElementType.Int64, 9))]);
+        Add("And", [differentSigns, remainderNonZero], correctionCondition);
+        Add("Cast", [correctionCondition], correction, [new CompilerAttribute("to", new CompilerSignedIntegerLiteral(CompilerElementType.Int64, GetOnnxElementTypeCode(elementType)))]);
+        Add("Div", [left, right], quotient);
+        Add("Sub", [quotient, correction], output);
+        return;
+
+        string Name(string suffix) => allocateName?.Invoke(suffix) ?? $"{name}__floor_divide_{suffix}";
+
+        void Add(string operatorName, IReadOnlyList<string> inputs, string outputName, IReadOnlyList<CompilerAttribute>? attributes = null)
+        {
+            if (!CompilerOperatorRegistry.TryGetOnnx(string.Empty, operatorName, out var compilerOperator)
+                || compilerOperator is null)
+            {
+                throw Unsupported(span, $"FloorDivide lowering requires the typed ONNX '{operatorName}' operator mapping.");
+            }
+
+            var node = compilerOperator.CreateNode(
+                Name($"{operatorName.ToLowerInvariant()}_node_{nodeSequence++}"),
+                inputs.Select(static input => new CompilerValueReference(input)),
+                [new CompilerValueReference(outputName)],
+                attributes,
+                span);
+            graph.AddNode(node.Node);
+        }
+    }
+
+    private static long GetOnnxElementTypeCode(CompilerElementType elementType) => elementType switch
+    {
+        CompilerElementType.Int8 => 3,
+        CompilerElementType.Int16 => 5,
+        CompilerElementType.Int32 => 6,
+        CompilerElementType.Int64 => 7,
+        _ => throw new System.ArgumentOutOfRangeException(nameof(elementType)),
+    };
 
     public override bool TryScanOnnxSubgraph(
         CompilerOnnxSubgraphScanContext context,
@@ -125,9 +241,12 @@ internal sealed class FloorDivideOperator() : TorchSharpCompositeOperator("Floor
 
     private static bool TryGetElementType(OnnxGraph graph, string name, out Type? elementType)
     {
-        elementType = graph.GetValue(name) is OnnxValue { Type: OnnxTensorType tensorType }
-            ? tensorType.Type
-            : null;
+        elementType = graph.GetValue(name) switch
+        {
+            OnnxValue { Type: OnnxTensorType tensorType } => tensorType.Type,
+            OnnxTensor tensor => tensor.DataType,
+            _ => null,
+        };
         return elementType is not null;
     }
 
