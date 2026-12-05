@@ -3,8 +3,8 @@
 * Found: 98.80% (492/498)
 * Importable (legacy): 56.02% (279/498)
 * Exportable (legacy): 83.53% (416/498)
-* Importable (compiler): 26.91% (134/498)
-* Exportable (compiler): 26.91% (134/498)
+* Importable (compiler): 41.16% (205/498)
+* Exportable (compiler): 36.95% (184/498)
 
 ## Package Versions
 
@@ -40,6 +40,7 @@ Current versions and direct dependencies are read from the publishable `Onnxify.
 * Version: `0.4.0`
 * Onnxify project references:
   * `Onnxify`
+  * `Onnxify.Safetensors`
 * Third-party NuGet PackageReferences:
   * `ICSharpCode.Decompiler` `10.0.1.8346`
   * `Microsoft.CodeAnalysis.CSharp` `4.11.0`
@@ -78,9 +79,18 @@ Current versions and direct dependencies are read from the publishable `Onnxify.
   * `Google.Protobuf` `3.34.0`
   * `Grpc.Tools` `2.78.0`
   * `ICSharpCode.Decompiler` `10.0.1.8346`
+  * `Microsoft.Bcl.AsyncInterfaces` `10.0.9`
   * `Microsoft.CodeAnalysis.Analyzers` `3.11.0`
   * `Microsoft.CodeAnalysis.CSharp` `4.11.0`
+  * `System.Buffers` `4.6.1`
   * `System.Collections.Immutable` `9.0.0`
+  * `System.IO.Pipelines` `10.0.9`
+  * `System.Memory` `4.6.3`
+  * `System.Numerics.Vectors` `4.6.1`
+  * `System.Runtime.CompilerServices.Unsafe` `6.1.2`
+  * `System.Text.Encodings.Web` `10.0.9`
+  * `System.Text.Json` `10.0.9`
+  * `System.Threading.Tasks.Extensions` `4.6.3`
 
 ### `Onnxify.ProjectGenerator`
 
@@ -94,9 +104,11 @@ Current versions and direct dependencies are read from the publishable `Onnxify.
 
 * Version: `0.4.0`
 * Onnxify project references:
-  * None
+  * `Onnxify`
 * Third-party NuGet PackageReferences:
-  * None
+  * `System.Buffers` `4.6.1`
+  * `System.Memory` `4.6.3`
+  * `System.Text.Json` `10.0.9`
 
 ### `Onnxify.TorchSharp`
 
@@ -124,7 +136,21 @@ Current versions and direct dependencies are read from the publishable `Onnxify.
 
 | ONNXScript operator | TorchSharp module | Found | Importable (legacy) | Exportable (legacy) | Importable (compiler) | Exportable (compiler) | Onnxify.Tests tests |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `aten::_to_copy` | `TorchSharp.torch+Tensor.to` | ✅ | ✅ | ✅ | ✅ | ✅ | 64 |
+| `_operator::abs` | `TorchSharp.torch.abs` | ✅ | ✅ | ✅ | ✅ | ✅ | 2 |
+| `_operator::add` | `TorchSharp.torch.add` | ✅ | ✅ | ✅ | ✅ | ✅ | 13 |
+| `_operator::eq` | `TorchSharp.torch.eq` | ✅ | ✅ | ✅ | ✅ | ✅ | 6 |
+| `_operator::ge` | `TorchSharp.torch.ge` | ✅ | ✅ | ✅ | ✅ | ✅ | 8 |
+| `_operator::gt` | `TorchSharp.torch.gt` | ✅ | ✅ | ✅ | ✅ | ✅ | 2 |
+| `_operator::le` | `TorchSharp.torch.le` | ✅ | ✅ | ✅ | ✅ | ✅ | 12 |
+| `_operator::lt` | `TorchSharp.torch.lt` | ✅ | ✅ | ✅ | ✅ | ✅ | 4 |
+| `_operator::mod` | `TorchSharp.torch.remainder` | ✅ | ✅ | ✅ | ✅ | ✅ | 7 |
+| `_operator::mul` | `TorchSharp.torch.mul` | ✅ | ✅ | ✅ | ✅ | ✅ | 16 |
+| `_operator::ne` | `TorchSharp.torch.ne` | ✅ | ✅ | ✅ | ✅ | ✅ | 37 |
+| `_operator::neg` | `TorchSharp.torch.neg` | ✅ | ✅ | ✅ | ✅ | ✅ | 2 |
+| `_operator::pow` | `TorchSharp.torch.pow` | ✅ | ✅ | ✅ | ✅ | ✅ | 4 |
+| `_operator::sub` | `TorchSharp.torch.sub` | ✅ | ✅ | ✅ | ✅ | ✅ | 3 |
+| `_operator::truediv` | `TorchSharp.torch.true_divide` | ✅ | ✅ | ✅ | ✅ | ✅ | 5 |
+| `aten::_to_copy` | `TorchSharp.torch+Tensor.to` | ✅ | ✅ | ✅ | ✅ | ✅ | 68 |
 | `aten::abs` | `TorchSharp.torch.abs` | ✅ | ✅ | ✅ | ✅ | ✅ | 2 |
 | `aten::acos` | `TorchSharp.torch.acos` | ✅ | ✅ | ✅ | ✅ | ✅ | 3 |
 | `aten::acosh` | `TorchSharp.torch.acosh` | ✅ | ✅ | ✅ | ✅ | ✅ | 3 |
@@ -143,13 +169,19 @@ Current versions and direct dependencies are read from the publishable `Onnxify.
 | `aten::celu` | `TorchSharp.torch+Tensor.celu` | ✅ | ✅ | ✅ | ✅ | ✅ | 0 |
 | `aten::clamp` | `TorchSharp.torch.clamp` | ✅ | ✅ | ✅ | ✅ | ✅ | 5 |
 | `aten::clamp.Tensor` | `TorchSharp.torch.clamp` | ✅ | ✅ | ✅ | ✅ | ✅ | 5 |
+| `aten::clamp_max` | `TorchSharp.torch.clamp_max` | ✅ | ✅ | ✅ | ✅ | ✅ | 12 |
+| `aten::clamp_max.Tensor` | `TorchSharp.torch.clamp_max` | ✅ | ✅ | ✅ | ✅ | ✅ | 12 |
+| `aten::clamp_min` | `TorchSharp.torch.clamp_min` | ✅ | ✅ | ✅ | ✅ | ✅ | 10 |
+| `aten::clamp_min.Tensor` | `TorchSharp.torch.clamp_min` | ✅ | ✅ | ✅ | ✅ | ✅ | 10 |
 | `aten::concat` | `TorchSharp.torch.concat` | ✅ | ✅ | ✅ | ✅ | ✅ | 3 |
 | `aten::concatenate` | `TorchSharp.torch.concatenate` | ✅ | ✅ | ✅ | ✅ | ✅ | 0 |
-| `aten::conv2d` | `TorchSharp.Modules.Conv2d` | ✅ | ✅ | ✅ | ✅ | ✅ | 6 |
+| `aten::conv2d` | `TorchSharp.Modules.Conv2d` | ✅ | ✅ | ✅ | ✅ | ✅ | 7 |
 | `aten::cos` | `TorchSharp.torch.cos` | ✅ | ✅ | ✅ | ✅ | ✅ | 4 |
 | `aten::cosh` | `TorchSharp.torch.cosh` | ✅ | ✅ | ✅ | ✅ | ✅ | 3 |
 | `aten::div.Scalar` | `TorchSharp.torch.div` | ✅ | ✅ | ✅ | ✅ | ✅ | 5 |
+| `aten::div.Scalar_mode` | `TorchSharp.torch.div` | ✅ | ✅ | ✅ | ✅ | ✅ | 30 |
 | `aten::div.Tensor` | `TorchSharp.torch.div` | ✅ | ✅ | ✅ | ✅ | ✅ | 5 |
+| `aten::div.Tensor_mode` | `TorchSharp.torch.div` | ✅ | ✅ | ✅ | ✅ | ✅ | 30 |
 | `aten::divide.Scalar` | `TorchSharp.torch.divide` | ✅ | ✅ | ✅ | ✅ | ✅ | 0 |
 | `aten::divide.Tensor` | `TorchSharp.torch.divide` | ✅ | ✅ | ✅ | ✅ | ✅ | 0 |
 | `aten::dropout` | `TorchSharp.Modules.Dropout` | ✅ | ✅ | ✅ | ✅ | ✅ | 0 |
@@ -162,6 +194,8 @@ Current versions and direct dependencies are read from the publishable `Onnxify.
 | `aten::expand` | `TorchSharp.torch+Tensor.expand` | ✅ | ✅ | ✅ | ✅ | ✅ | 7 |
 | `aten::flatten.using_ints` | `TorchSharp.torch.flatten` | ✅ | ✅ | ✅ | ✅ | ✅ | 7 |
 | `aten::floor` | `TorchSharp.torch.floor` | ✅ | ✅ | ✅ | ✅ | ✅ | 4 |
+| `aten::fmod.Scalar` | `TorchSharp.torch.fmod` | ✅ | ✅ | ✅ | ✅ | ✅ | 3 |
+| `aten::fmod.Tensor` | `TorchSharp.torch.fmod` | ✅ | ✅ | ✅ | ✅ | ✅ | 3 |
 | `aten::ge.Scalar` | `TorchSharp.torch.ge` | ✅ | ✅ | ✅ | ✅ | ✅ | 7 |
 | `aten::ge.Tensor` | `TorchSharp.torch.ge` | ✅ | ✅ | ✅ | ✅ | ✅ | 8 |
 | `aten::gelu` | `TorchSharp.torch+Tensor.gelu` | ✅ | ✅ | ✅ | ✅ | ✅ | 0 |
@@ -181,7 +215,7 @@ Current versions and direct dependencies are read from the publishable `Onnxify.
 | `aten::less_equal.Tensor` | `TorchSharp.torch.less_equal` | ✅ | ✅ | ✅ | ✅ | ✅ | 8 |
 | `aten::linear` | `TorchSharp.Modules.Linear` | ✅ | ✅ | ✅ | ✅ | ✅ | 10 |
 | `aten::log` | `TorchSharp.torch.log` | ✅ | ✅ | ✅ | ✅ | ✅ | 9 |
-| `aten::logical_and` | `TorchSharp.torch.logical_and` | ✅ | ✅ | ✅ | ✅ | ✅ | 91 |
+| `aten::logical_and` | `TorchSharp.torch.logical_and` | ✅ | ✅ | ✅ | ✅ | ✅ | 95 |
 | `aten::logical_not` | `TorchSharp.torch.logical_not` | ✅ | ✅ | ✅ | ✅ | ✅ | 14 |
 | `aten::logical_or` | `TorchSharp.torch.logical_or` | ✅ | ✅ | ✅ | ✅ | ✅ | 5 |
 | `aten::logical_xor` | `TorchSharp.torch.logical_xor` | ✅ | ✅ | ✅ | ✅ | ✅ | 4 |
@@ -195,6 +229,9 @@ Current versions and direct dependencies are read from the publishable `Onnxify.
 | `aten::mul` | `TorchSharp.torch.mul` | ✅ | ✅ | ✅ | ✅ | ✅ | 16 |
 | `aten::mul.Tensor` | `TorchSharp.torch.mul` | ✅ | ✅ | ✅ | ✅ | ✅ | 15 |
 | `aten::multiply.Tensor` | `TorchSharp.torch.multiply` | ✅ | ✅ | ✅ | ✅ | ✅ | 1 |
+| `aten::ne` | `TorchSharp.torch.ne` | ✅ | ✅ | ✅ | ✅ | ✅ | 12 |
+| `aten::ne.Scalar` | `TorchSharp.torch.ne` | ✅ | ✅ | ✅ | ✅ | ✅ | 37 |
+| `aten::ne.Tensor` | `TorchSharp.torch.ne` | ✅ | ✅ | ✅ | ✅ | ✅ | 37 |
 | `aten::neg` | `TorchSharp.torch.neg` | ✅ | ✅ | ✅ | ✅ | ✅ | 2 |
 | `aten::permute` | `TorchSharp.torch.permute` | ✅ | ✅ | ✅ | ✅ | ✅ | 4 |
 | `aten::pow.Scalar` | `TorchSharp.torch.pow` | ✅ | ✅ | ✅ | ✅ | ✅ | 4 |
@@ -203,11 +240,13 @@ Current versions and direct dependencies are read from the publishable `Onnxify.
 | `aten::prelu` | `TorchSharp.torch+Tensor.prelu` | ✅ | ✅ | ✅ | ✅ | ✅ | 0 |
 | `aten::reciprocal` | `TorchSharp.torch.reciprocal` | ✅ | ✅ | ✅ | ✅ | ✅ | 2 |
 | `aten::relu` | `TorchSharp.torch+Tensor.relu` | ✅ | ✅ | ✅ | ✅ | ✅ | 0 |
+| `aten::relu6` | `TorchSharp.torch+Tensor.relu6` | ✅ | ✅ | ✅ | ✅ | ✅ | 0 |
 | `aten::remainder.Scalar` | `TorchSharp.torch.remainder` | ✅ | ✅ | ✅ | ✅ | ✅ | 3 |
 | `aten::remainder.Scalar_Tensor` | `TorchSharp.torch.remainder` | ✅ | ✅ | ✅ | ✅ | ✅ | 3 |
 | `aten::remainder.Tensor` | `TorchSharp.torch.remainder` | ✅ | ✅ | ✅ | ✅ | ✅ | 3 |
 | `aten::reshape` | `TorchSharp.torch.reshape` | ✅ | ✅ | ✅ | ✅ | ✅ | 6 |
-| `aten::round` | `TorchSharp.torch.round` | ✅ | ✅ | ✅ | ✅ | ✅ | 35 |
+| `aten::round` | `TorchSharp.torch.round` | ✅ | ✅ | ✅ | ✅ | ✅ | 37 |
+| `aten::round.decimals` | `TorchSharp.torch.round` | ✅ | ✅ | ✅ | ✅ | ✅ | 37 |
 | `aten::selu` | `TorchSharp.torch+Tensor.selu` | ✅ | ✅ | ✅ | ✅ | ✅ | 0 |
 | `aten::sigmoid` | `TorchSharp.torch.sigmoid` | ✅ | ✅ | ✅ | ✅ | ✅ | 1 |
 | `aten::sign` | `TorchSharp.torch.sign` | ✅ | ✅ | ✅ | ✅ | ✅ | 7 |
@@ -218,7 +257,7 @@ Current versions and direct dependencies are read from the publishable `Onnxify.
 | `aten::softplus` | `TorchSharp.torch+Tensor.softplus` | ✅ | ✅ | ✅ | ✅ | ✅ | 0 |
 | `aten::special_erf` | `TorchSharp.torch.erf` | ✅ | ✅ | ✅ | ✅ | ✅ | 5 |
 | `aten::split` | `TorchSharp.torch.split` | ✅ | ✅ | ✅ | ✅ | ✅ | 6 |
-| `aten::split_with_sizes` | `TorchSharp.torch.split` | ✅ | ✅ | ✅ | ✅ | ✅ | 70 |
+| `aten::split_with_sizes` | `TorchSharp.torch.split` | ✅ | ✅ | ✅ | ✅ | ✅ | 71 |
 | `aten::sqrt` | `TorchSharp.torch.sqrt` | ✅ | ✅ | ✅ | ✅ | ✅ | 1 |
 | `aten::squeeze.dim` | `TorchSharp.torch.squeeze` | ✅ | ✅ | ✅ | ✅ | ✅ | 4 |
 | `aten::sub.Scalar` | `TorchSharp.torch.sub` | ✅ | ✅ | ✅ | ✅ | ✅ | 2 |
@@ -230,19 +269,53 @@ Current versions and direct dependencies are read from the publishable `Onnxify.
 | `aten::tile` | `TorchSharp.torch.tile` | ✅ | ✅ | ✅ | ✅ | ✅ | 2 |
 | `aten::true_divide.Scalar` | `TorchSharp.torch.true_divide` | ✅ | ✅ | ✅ | ✅ | ✅ | 0 |
 | `aten::true_divide.Tensor` | `TorchSharp.torch.true_divide` | ✅ | ✅ | ✅ | ✅ | ✅ | 0 |
-| `aten::type_as` | `TorchSharp.torch+Tensor.type_as` | ✅ | ✅ | ✅ | ✅ | ✅ | 50 |
+| `aten::type_as` | `TorchSharp.torch+Tensor.type_as` | ✅ | ✅ | ✅ | ✅ | ✅ | 54 |
 | `aten::unsqueeze` | `TorchSharp.torch.unsqueeze` | ✅ | ✅ | ✅ | ✅ | ✅ | 4 |
 | `aten::view` | `TorchSharp.torch+Tensor.view` | ✅ | ✅ | ✅ | ✅ | ✅ | 12 |
 | `aten::where.Scalar` | `TorchSharp.torch.where` | ✅ | ✅ | ✅ | ✅ | ✅ | 4 |
 | `aten::where.ScalarOther` | `TorchSharp.torch.where` | ✅ | ✅ | ✅ | ✅ | ✅ | 3 |
 | `aten::where.ScalarSelf` | `TorchSharp.torch.where` | ✅ | ✅ | ✅ | ✅ | ✅ | 3 |
 | `aten::where.self` | `TorchSharp.torch.where` | ✅ | ✅ | ✅ | ✅ | ✅ | 4 |
+| `_operator::__lshift__` | `TorchSharp.torch.bitwise_left_shift` | ✅ | ✅ | ✅ | ✅ | ❌ | 8 |
+| `_operator::__rshift__` | `TorchSharp.torch.bitwise_right_shift` | ✅ | ✅ | ✅ | ✅ | ❌ | 9 |
+| `_operator::and_` | `TorchSharp.torch.bitwise_and` | ✅ | ✅ | ✅ | ✅ | ❌ | 101 |
+| `_operator::floordiv` | `TorchSharp.torch.floor_divide` | ✅ | ✅ | ✅ | ✅ | ❌ | 4 |
+| `_operator::or_` | `TorchSharp.torch.bitwise_or` | ✅ | ✅ | ✅ | ✅ | ❌ | 10 |
+| `aten::__lshift__.Scalar` | `TorchSharp.torch.bitwise_left_shift` | ✅ | ✅ | ✅ | ✅ | ❌ | 8 |
+| `aten::__rshift__.Scalar` | `TorchSharp.torch.bitwise_right_shift` | ✅ | ✅ | ✅ | ✅ | ❌ | 9 |
 | `aten::addcdiv` | `TorchSharp.torch.addcdiv` | ✅ | ❌ | ✅ | ✅ | ✅ | 3 |
 | `aten::addcmul` | `TorchSharp.torch.addcmul` | ✅ | ❌ | ✅ | ✅ | ✅ | 3 |
+| `aten::angle` | `TorchSharp.torch.angle` | ✅ | ❌ | ✅ | ✅ | ✅ | 2 |
+| `aten::bitwise_and.Scalar` | `TorchSharp.torch.bitwise_and` | ✅ | ✅ | ✅ | ✅ | ❌ | 100 |
+| `aten::bitwise_and.Scalar_Tensor` | `TorchSharp.torch.bitwise_and` | ✅ | ✅ | ✅ | ✅ | ❌ | 100 |
+| `aten::bitwise_and.Tensor` | `TorchSharp.torch.bitwise_and` | ✅ | ✅ | ✅ | ✅ | ❌ | 101 |
+| `aten::bitwise_left_shift.Scalar_Tensor` | `TorchSharp.torch.bitwise_left_shift` | ✅ | ✅ | ✅ | ✅ | ❌ | 8 |
+| `aten::bitwise_left_shift.Tensor` | `TorchSharp.torch.bitwise_left_shift` | ✅ | ✅ | ✅ | ✅ | ❌ | 8 |
+| `aten::bitwise_left_shift.Tensor_Scalar` | `TorchSharp.torch.bitwise_left_shift` | ✅ | ✅ | ✅ | ✅ | ❌ | 8 |
+| `aten::bitwise_not` | `TorchSharp.torch.bitwise_not` | ✅ | ✅ | ✅ | ✅ | ❌ | 18 |
+| `aten::bitwise_or.Scalar` | `TorchSharp.torch.bitwise_or` | ✅ | ✅ | ✅ | ✅ | ❌ | 8 |
+| `aten::bitwise_or.Scalar_Tensor` | `TorchSharp.torch.bitwise_or` | ✅ | ✅ | ✅ | ✅ | ❌ | 8 |
+| `aten::bitwise_or.Tensor` | `TorchSharp.torch.bitwise_or` | ✅ | ✅ | ✅ | ✅ | ❌ | 8 |
+| `aten::bitwise_right_shift.Scalar_Tensor` | `TorchSharp.torch.bitwise_right_shift` | ✅ | ✅ | ✅ | ✅ | ❌ | 9 |
+| `aten::bitwise_right_shift.Tensor` | `TorchSharp.torch.bitwise_right_shift` | ✅ | ✅ | ✅ | ✅ | ❌ | 9 |
+| `aten::bitwise_right_shift.Tensor_Scalar` | `TorchSharp.torch.bitwise_right_shift` | ✅ | ✅ | ✅ | ✅ | ❌ | 9 |
+| `aten::bitwise_xor.Scalar` | `TorchSharp.torch.bitwise_xor` | ✅ | ✅ | ✅ | ✅ | ❌ | 8 |
+| `aten::bitwise_xor.Scalar_Tensor` | `TorchSharp.torch.bitwise_xor` | ✅ | ✅ | ✅ | ✅ | ❌ | 8 |
+| `aten::bitwise_xor.Tensor` | `TorchSharp.torch.bitwise_xor` | ✅ | ✅ | ✅ | ✅ | ❌ | 8 |
 | `aten::chunk` | `TorchSharp.torch.chunk` | ✅ | ❌ | ✅ | ✅ | ✅ | 3 |
 | `aten::deg2rad` | `TorchSharp.torch.deg2rad` | ✅ | ❌ | ✅ | ✅ | ✅ | 3 |
 | `aten::embedding` | `TorchSharp.Modules.Embedding` | ✅ | ❌ | ✅ | ✅ | ✅ | 0 |
+| `aten::erfc` | `TorchSharp.torch.erfc` | ✅ | ❌ | ✅ | ✅ | ✅ | 5 |
 | `aten::exp2` | `TorchSharp.torch.exp2` | ✅ | ❌ | ✅ | ✅ | ✅ | 10 |
+| `aten::expm1` | `TorchSharp.torch.expm1` | ✅ | ❌ | ✅ | ✅ | ✅ | 3 |
+| `aten::floor_divide` | `TorchSharp.torch.floor_divide` | ✅ | ✅ | ✅ | ✅ | ❌ | 4 |
+| `aten::frac` | `TorchSharp.torch.frac` | ✅ | ❌ | ✅ | ✅ | ✅ | 3 |
+| `aten::hardtanh` | `TorchSharp.torch+Tensor.hardtanh` | ✅ | ❌ | ✅ | ✅ | ✅ | 0 |
+| `aten::heaviside` | `TorchSharp.torch.heaviside` | ✅ | ❌ | ✅ | ✅ | ✅ | 2 |
+| `aten::isclose` | `TorchSharp.torch.isclose` | ✅ | ❌ | ✅ | ✅ | ✅ | 3 |
+| `aten::isfinite` | `TorchSharp.torch.isfinite` | ✅ | ❌ | ✅ | ✅ | ✅ | 3 |
+| `aten::isneginf` | `TorchSharp.torch.isneginf` | ✅ | ❌ | ✅ | ✅ | ✅ | 3 |
+| `aten::isposinf` | `TorchSharp.torch.isposinf` | ✅ | ❌ | ✅ | ✅ | ✅ | 3 |
 | `aten::lerp.Scalar` | `TorchSharp.torch.lerp` | ✅ | ❌ | ✅ | ✅ | ✅ | 3 |
 | `aten::lerp.Tensor` | `TorchSharp.torch.lerp` | ✅ | ❌ | ✅ | ✅ | ✅ | 3 |
 | `aten::log10` | `TorchSharp.torch.log10` | ✅ | ❌ | ✅ | ✅ | ✅ | 9 |
@@ -250,34 +323,23 @@ Current versions and direct dependencies are read from the publishable `Onnxify.
 | `aten::log2` | `TorchSharp.torch.log2` | ✅ | ❌ | ✅ | ✅ | ✅ | 9 |
 | `aten::logaddexp` | `TorchSharp.torch.logaddexp` | ✅ | ❌ | ✅ | ✅ | ✅ | 3 |
 | `aten::logaddexp2` | `TorchSharp.torch.logaddexp2` | ✅ | ❌ | ✅ | ✅ | ✅ | 3 |
+| `aten::logit` | `TorchSharp.torch.logit` | ✅ | ❌ | ✅ | ✅ | ✅ | 4 |
+| `aten::masked_fill.Scalar` | `TorchSharp.torch+Tensor.masked_fill` | ✅ | ❌ | ✅ | ✅ | ✅ | 4 |
+| `aten::masked_fill.Tensor` | `TorchSharp.torch+Tensor.masked_fill` | ✅ | ❌ | ✅ | ✅ | ✅ | 4 |
 | `aten::rad2deg` | `TorchSharp.torch.rad2deg` | ✅ | ❌ | ✅ | ✅ | ✅ | 3 |
 | `aten::repeat` | `TorchSharp.torch+Tensor.repeat` | ✅ | ❌ | ✅ | ✅ | ✅ | 6 |
 | `aten::rsqrt` | `TorchSharp.torch.rsqrt` | ✅ | ❌ | ✅ | ✅ | ✅ | 2 |
 | `aten::silu` | `TorchSharp.torch+Tensor.silu` | ✅ | ❌ | ✅ | ✅ | ✅ | 0 |
+| `aten::sinc` | `TorchSharp.torch.sinc` | ✅ | ❌ | ✅ | ✅ | ✅ | 6 |
+| `aten::special_erfc` | `TorchSharp.torch.erfc` | ✅ | ❌ | ✅ | ✅ | ✅ | 5 |
+| `aten::special_expm1` | `TorchSharp.torch.expm1` | ✅ | ❌ | ✅ | ✅ | ✅ | 4 |
+| `aten::special_sinc` | `TorchSharp.torch.sinc` | ✅ | ❌ | ✅ | ✅ | ✅ | 6 |
 | `aten::trunc` | `TorchSharp.torch.trunc` | ✅ | ❌ | ✅ | ✅ | ✅ | 1 |
 | `aten::unbind.int` | `TorchSharp.torch.unbind` | ✅ | ❌ | ✅ | ✅ | ✅ | 2 |
 | `aten::unflatten.int` | `TorchSharp.torch.unflatten` | ✅ | ❌ | ✅ | ✅ | ✅ | 1 |
-| `_operator::__lshift__` | `TorchSharp.torch.bitwise_left_shift` | ✅ | ✅ | ✅ | ❌ | ❌ | 8 |
-| `_operator::__rshift__` | `TorchSharp.torch.bitwise_right_shift` | ✅ | ✅ | ✅ | ❌ | ❌ | 9 |
-| `_operator::abs` | `TorchSharp.torch.abs` | ✅ | ✅ | ✅ | ❌ | ❌ | 2 |
-| `_operator::add` | `TorchSharp.torch.add` | ✅ | ✅ | ✅ | ❌ | ❌ | 13 |
-| `_operator::and_` | `TorchSharp.torch.bitwise_and` | ✅ | ✅ | ✅ | ❌ | ❌ | 97 |
-| `_operator::eq` | `TorchSharp.torch.eq` | ✅ | ✅ | ✅ | ❌ | ❌ | 6 |
-| `_operator::floordiv` | `TorchSharp.torch.floor_divide` | ✅ | ✅ | ✅ | ❌ | ❌ | 4 |
-| `_operator::ge` | `TorchSharp.torch.ge` | ✅ | ✅ | ✅ | ❌ | ❌ | 8 |
-| `_operator::gt` | `TorchSharp.torch.gt` | ✅ | ✅ | ✅ | ❌ | ❌ | 2 |
-| `_operator::le` | `TorchSharp.torch.le` | ✅ | ✅ | ✅ | ❌ | ❌ | 12 |
-| `_operator::lt` | `TorchSharp.torch.lt` | ✅ | ✅ | ✅ | ❌ | ❌ | 4 |
-| `_operator::mod` | `TorchSharp.torch.remainder` | ✅ | ✅ | ✅ | ❌ | ❌ | 7 |
-| `_operator::mul` | `TorchSharp.torch.mul` | ✅ | ✅ | ✅ | ❌ | ❌ | 16 |
-| `_operator::ne` | `TorchSharp.torch.ne` | ✅ | ✅ | ✅ | ❌ | ❌ | 37 |
-| `_operator::neg` | `TorchSharp.torch.neg` | ✅ | ✅ | ✅ | ❌ | ❌ | 2 |
-| `_operator::or_` | `TorchSharp.torch.bitwise_or` | ✅ | ✅ | ✅ | ❌ | ❌ | 10 |
-| `_operator::pow` | `TorchSharp.torch.pow` | ✅ | ✅ | ✅ | ❌ | ❌ | 4 |
-| `_operator::sub` | `TorchSharp.torch.sub` | ✅ | ✅ | ✅ | ❌ | ❌ | 3 |
-| `_operator::truediv` | `TorchSharp.torch.true_divide` | ✅ | ✅ | ✅ | ❌ | ❌ | 5 |
-| `aten::__lshift__.Scalar` | `TorchSharp.torch.bitwise_left_shift` | ✅ | ✅ | ✅ | ❌ | ❌ | 8 |
-| `aten::__rshift__.Scalar` | `TorchSharp.torch.bitwise_right_shift` | ✅ | ✅ | ✅ | ❌ | ❌ | 9 |
+| `aten::xlogy.Scalar_Other` | `TorchSharp.torch.xlogy` | ✅ | ❌ | ✅ | ✅ | ✅ | 2 |
+| `aten::xlogy.Scalar_Self` | `TorchSharp.torch.xlogy` | ✅ | ❌ | ✅ | ✅ | ✅ | 2 |
+| `aten::xlogy.Tensor` | `TorchSharp.torch.xlogy` | ✅ | ❌ | ✅ | ✅ | ✅ | 2 |
 | `aten::_linalg_det` | `TorchSharp.torch.det` | ✅ | ✅ | ✅ | ❌ | ❌ | 3 |
 | `aten::_log_softmax` | `TorchSharp.torch+Tensor.log_softmax` | ✅ | ✅ | ✅ | ❌ | ❌ | 8 |
 | `aten::_native_batch_norm_legit` | `TorchSharp.Modules.BatchNorm` | ✅ | ✅ | ✅ | ❌ | ❌ | 8 |
@@ -292,48 +354,23 @@ Current versions and direct dependencies are read from the publishable `Onnxify.
 | `aten::avg_pool1d` | `TorchSharp.Modules.AvgPool1d` | ✅ | ✅ | ✅ | ❌ | ❌ | 0 |
 | `aten::avg_pool2d` | `TorchSharp.Modules.AvgPool2d` | ✅ | ✅ | ✅ | ❌ | ❌ | 1 |
 | `aten::avg_pool3d` | `TorchSharp.Modules.AvgPool3d` | ✅ | ✅ | ✅ | ❌ | ❌ | 0 |
-| `aten::bitwise_and.Scalar` | `TorchSharp.torch.bitwise_and` | ✅ | ✅ | ✅ | ❌ | ❌ | 96 |
-| `aten::bitwise_and.Scalar_Tensor` | `TorchSharp.torch.bitwise_and` | ✅ | ✅ | ✅ | ❌ | ❌ | 96 |
-| `aten::bitwise_and.Tensor` | `TorchSharp.torch.bitwise_and` | ✅ | ✅ | ✅ | ❌ | ❌ | 97 |
-| `aten::bitwise_left_shift.Scalar_Tensor` | `TorchSharp.torch.bitwise_left_shift` | ✅ | ✅ | ✅ | ❌ | ❌ | 8 |
-| `aten::bitwise_left_shift.Tensor` | `TorchSharp.torch.bitwise_left_shift` | ✅ | ✅ | ✅ | ❌ | ❌ | 8 |
-| `aten::bitwise_left_shift.Tensor_Scalar` | `TorchSharp.torch.bitwise_left_shift` | ✅ | ✅ | ✅ | ❌ | ❌ | 8 |
-| `aten::bitwise_not` | `TorchSharp.torch.bitwise_not` | ✅ | ✅ | ✅ | ❌ | ❌ | 18 |
-| `aten::bitwise_or.Scalar` | `TorchSharp.torch.bitwise_or` | ✅ | ✅ | ✅ | ❌ | ❌ | 8 |
-| `aten::bitwise_or.Scalar_Tensor` | `TorchSharp.torch.bitwise_or` | ✅ | ✅ | ✅ | ❌ | ❌ | 8 |
-| `aten::bitwise_or.Tensor` | `TorchSharp.torch.bitwise_or` | ✅ | ✅ | ✅ | ❌ | ❌ | 8 |
-| `aten::bitwise_right_shift.Scalar_Tensor` | `TorchSharp.torch.bitwise_right_shift` | ✅ | ✅ | ✅ | ❌ | ❌ | 9 |
-| `aten::bitwise_right_shift.Tensor` | `TorchSharp.torch.bitwise_right_shift` | ✅ | ✅ | ✅ | ❌ | ❌ | 9 |
-| `aten::bitwise_right_shift.Tensor_Scalar` | `TorchSharp.torch.bitwise_right_shift` | ✅ | ✅ | ✅ | ❌ | ❌ | 9 |
-| `aten::bitwise_xor.Scalar` | `TorchSharp.torch.bitwise_xor` | ✅ | ✅ | ✅ | ❌ | ❌ | 8 |
-| `aten::bitwise_xor.Scalar_Tensor` | `TorchSharp.torch.bitwise_xor` | ✅ | ✅ | ✅ | ❌ | ❌ | 8 |
-| `aten::bitwise_xor.Tensor` | `TorchSharp.torch.bitwise_xor` | ✅ | ✅ | ✅ | ❌ | ❌ | 8 |
-| `aten::clamp_max` | `TorchSharp.torch.clamp_max` | ✅ | ✅ | ✅ | ❌ | ❌ | 12 |
-| `aten::clamp_max.Tensor` | `TorchSharp.torch.clamp_max` | ✅ | ✅ | ✅ | ❌ | ❌ | 12 |
-| `aten::clamp_min` | `TorchSharp.torch.clamp_min` | ✅ | ✅ | ✅ | ❌ | ❌ | 10 |
-| `aten::clamp_min.Tensor` | `TorchSharp.torch.clamp_min` | ✅ | ✅ | ✅ | ❌ | ❌ | 10 |
 | `aten::clone` | `TorchSharp.torch.clone` | ✅ | ✅ | ✅ | ❌ | ❌ | 1 |
 | `aten::contiguous` | `TorchSharp.torch+Tensor.contiguous` | ✅ | ✅ | ✅ | ❌ | ❌ | 1 |
-| `aten::conv1d` | `TorchSharp.Modules.Conv1d` | ✅ | ✅ | ✅ | ❌ | ❌ | 6 |
-| `aten::conv3d` | `TorchSharp.Modules.Conv3d` | ✅ | ✅ | ✅ | ❌ | ❌ | 6 |
+| `aten::conv1d` | `TorchSharp.Modules.Conv1d` | ✅ | ✅ | ✅ | ❌ | ❌ | 7 |
+| `aten::conv3d` | `TorchSharp.Modules.Conv3d` | ✅ | ✅ | ✅ | ❌ | ❌ | 7 |
 | `aten::convolution` | `TorchSharp.Modules.Convolution` | ✅ | ✅ | ✅ | ❌ | ❌ | 1 |
 | `aten::cumsum` | `TorchSharp.torch.cumsum` | ✅ | ✅ | ✅ | ❌ | ❌ | 4 |
 | `aten::det` | `TorchSharp.torch.det` | ✅ | ✅ | ✅ | ❌ | ❌ | 2 |
 | `aten::detach` | `TorchSharp.torch+Tensor.detach` | ✅ | ✅ | ✅ | ❌ | ❌ | 1 |
-| `aten::div.Scalar_mode` | `TorchSharp.torch.div` | ✅ | ✅ | ✅ | ❌ | ❌ | 30 |
-| `aten::div.Tensor_mode` | `TorchSharp.torch.div` | ✅ | ✅ | ✅ | ❌ | ❌ | 30 |
 | `aten::dot` | `TorchSharp.torch.dot` | ✅ | ✅ | ✅ | ❌ | ❌ | 9 |
 | `aten::equal` | `TorchSharp.torch.equal` | ✅ | ✅ | ✅ | ❌ | ❌ | 6 |
 | `aten::expand_as` | `TorchSharp.torch+Tensor.expand_as` | ✅ | ✅ | ✅ | ❌ | ❌ | 15 |
-| `aten::floor_divide` | `TorchSharp.torch.floor_divide` | ✅ | ✅ | ✅ | ❌ | ❌ | 4 |
-| `aten::fmod.Scalar` | `TorchSharp.torch.fmod` | ✅ | ✅ | ✅ | ❌ | ❌ | 3 |
-| `aten::fmod.Tensor` | `TorchSharp.torch.fmod` | ✅ | ✅ | ✅ | ❌ | ❌ | 3 |
 | `aten::gather` | `TorchSharp.torch.gather` | ✅ | ✅ | ✅ | ❌ | ❌ | 4 |
 | `aten::group_norm` | `TorchSharp.Modules.GroupNorm` | ✅ | ✅ | ✅ | ❌ | ❌ | 7 |
 | `aten::gru.input` | `TorchSharp.Modules.GRU` | ✅ | ✅ | ✅ | ❌ | ❌ | 29 |
 | `aten::linalg_det` | `TorchSharp.torch.det` | ✅ | ✅ | ✅ | ❌ | ❌ | 3 |
 | `aten::log_softmax.int` | `TorchSharp.torch+Tensor.log_softmax` | ✅ | ✅ | ✅ | ❌ | ❌ | 8 |
-| `aten::lstm.input` | `TorchSharp.Modules.LSTM` | ✅ | ✅ | ✅ | ❌ | ❌ | 32 |
+| `aten::lstm.input` | `TorchSharp.Modules.LSTM` | ✅ | ✅ | ✅ | ❌ | ❌ | 33 |
 | `aten::max` | `TorchSharp.torch.max` | ✅ | ✅ | ✅ | ❌ | ❌ | 8 |
 | `aten::max.dim` | `TorchSharp.torch.max` | ✅ | ✅ | ✅ | ❌ | ❌ | 8 |
 | `aten::max_pool1d` | `TorchSharp.Modules.MaxPool1d` | ✅ | ✅ | ✅ | ❌ | ❌ | 7 |
@@ -348,15 +385,10 @@ Current versions and direct dependencies are read from the publishable `Onnxify.
 | `aten::native_dropout` | `TorchSharp.Modules.Dropout` | ✅ | ✅ | ✅ | ❌ | ❌ | 1 |
 | `aten::native_group_norm` | `TorchSharp.Modules.GroupNorm` | ✅ | ✅ | ✅ | ❌ | ❌ | 8 |
 | `aten::native_layer_norm` | `TorchSharp.Modules.LayerNorm` | ✅ | ✅ | ✅ | ❌ | ❌ | 7 |
-| `aten::ne` | `TorchSharp.torch.ne` | ✅ | ✅ | ✅ | ❌ | ❌ | 12 |
-| `aten::ne.Scalar` | `TorchSharp.torch.ne` | ✅ | ✅ | ✅ | ❌ | ❌ | 37 |
-| `aten::ne.Tensor` | `TorchSharp.torch.ne` | ✅ | ✅ | ✅ | ❌ | ❌ | 37 |
 | `aten::nonzero` | `TorchSharp.torch.nonzero` | ✅ | ✅ | ✅ | ❌ | ❌ | 3 |
 | `aten::pad` | `TorchSharp.torch+nn+functional.pad` | ✅ | ✅ | ✅ | ❌ | ❌ | 4 |
 | `aten::prod` | `TorchSharp.torch.prod` | ✅ | ✅ | ✅ | ❌ | ❌ | 6 |
 | `aten::prod.dim_int` | `TorchSharp.torch.prod` | ✅ | ✅ | ✅ | ❌ | ❌ | 6 |
-| `aten::relu6` | `TorchSharp.torch+Tensor.relu6` | ✅ | ✅ | ✅ | ❌ | ❌ | 0 |
-| `aten::round.decimals` | `TorchSharp.torch.round` | ✅ | ✅ | ✅ | ❌ | ❌ | 35 |
 | `aten::special_log_softmax` | `TorchSharp.torch+Tensor.log_softmax` | ✅ | ✅ | ✅ | ❌ | ❌ | 9 |
 | `aten::special_softmax` | `TorchSharp.torch.softmax` | ✅ | ✅ | ✅ | ❌ | ❌ | 2 |
 | `aten::split.Tensor` | `TorchSharp.torch.split` | ✅ | ✅ | ✅ | ❌ | ❌ | 6 |
@@ -411,7 +443,7 @@ Current versions and direct dependencies are read from the publishable `Onnxify.
 | `prims::neg` | `TorchSharp.torch.neg` | ✅ | ✅ | ✅ | ❌ | ❌ | 2 |
 | `prims::pow` | `TorchSharp.torch.pow` | ✅ | ✅ | ✅ | ❌ | ❌ | 4 |
 | `prims::reshape` | `TorchSharp.torch.reshape` | ✅ | ✅ | ✅ | ❌ | ❌ | 7 |
-| `prims::round` | `TorchSharp.torch.round` | ✅ | ✅ | ✅ | ❌ | ❌ | 35 |
+| `prims::round` | `TorchSharp.torch.round` | ✅ | ✅ | ✅ | ❌ | ❌ | 37 |
 | `prims::sin` | `TorchSharp.torch.sin` | ✅ | ✅ | ✅ | ❌ | ❌ | 6 |
 | `prims::sinh` | `TorchSharp.torch.sinh` | ✅ | ✅ | ✅ | ❌ | ❌ | 3 |
 | `prims::sqrt` | `TorchSharp.torch.sqrt` | ✅ | ✅ | ✅ | ❌ | ❌ | 2 |
@@ -432,7 +464,6 @@ Current versions and direct dependencies are read from the publishable `Onnxify.
 | `aten::all.dim` | `TorchSharp.torch.all` | ✅ | ❌ | ✅ | ❌ | ❌ | 10 |
 | `aten::all.dims` | `TorchSharp.torch.all` | ✅ | ❌ | ✅ | ❌ | ❌ | 10 |
 | `aten::allclose` | `TorchSharp.torch.allclose` | ✅ | ❌ | ✅ | ❌ | ❌ | 3 |
-| `aten::angle` | `TorchSharp.torch.angle` | ✅ | ❌ | ✅ | ❌ | ❌ | 2 |
 | `aten::any` | `TorchSharp.torch.any` | ✅ | ❌ | ✅ | ❌ | ❌ | 5 |
 | `aten::any.dim` | `TorchSharp.torch.any` | ✅ | ❌ | ✅ | ❌ | ❌ | 5 |
 | `aten::any.dims` | `TorchSharp.torch.any` | ✅ | ❌ | ✅ | ❌ | ❌ | 5 |
@@ -459,36 +490,27 @@ Current versions and direct dependencies are read from the publishable `Onnxify.
 | `aten::empty.memory_format` | `TorchSharp.torch.empty` | ✅ | ❌ | ✅ | ❌ | ❌ | 21 |
 | `aten::empty_like` | `TorchSharp.torch.empty_like` | ✅ | ❌ | ✅ | ❌ | ❌ | 11 |
 | `aten::empty_strided` | `TorchSharp.torch.empty_strided` | ✅ | ❌ | ✅ | ❌ | ❌ | 9 |
-| `aten::erfc` | `TorchSharp.torch.erfc` | ✅ | ❌ | ✅ | ❌ | ❌ | 5 |
-| `aten::expm1` | `TorchSharp.torch.expm1` | ✅ | ❌ | ✅ | ❌ | ❌ | 3 |
+| `aten::fake_quantize_per_channel_affine` | `TorchSharp.torch.fake_quantize_per_channel_affine` | ✅ | ❌ | ❌ | ❌ | ✅ | 5 |
+| `aten::fake_quantize_per_tensor_affine` | `TorchSharp.torch.fake_quantize_per_tensor_affine` | ✅ | ❌ | ❌ | ❌ | ✅ | 5 |
+| `aten::fake_quantize_per_tensor_affine.tensor_qparams` | `TorchSharp.torch.fake_quantize_per_tensor_affine` | ✅ | ❌ | ❌ | ❌ | ✅ | 5 |
 | `aten::fill.Scalar` | `TorchSharp.torch+Tensor.fill_` | ✅ | ❌ | ✅ | ❌ | ❌ | 3 |
 | `aten::fill.Tensor` | `TorchSharp.torch+Tensor.fill_` | ✅ | ❌ | ✅ | ❌ | ❌ | 3 |
 | `aten::flip` | `TorchSharp.torch.flip` | ✅ | ❌ | ✅ | ❌ | ❌ | 2 |
-| `aten::frac` | `TorchSharp.torch.frac` | ✅ | ❌ | ✅ | ❌ | ❌ | 3 |
 | `aten::full` | `TorchSharp.torch.full` | ✅ | ❌ | ✅ | ❌ | ❌ | 6 |
 | `aten::full_like` | `TorchSharp.torch.full_like` | ✅ | ❌ | ✅ | ❌ | ❌ | 8 |
 | `aten::glu` | `TorchSharp.torch+Tensor.glu` | ✅ | ❌ | ✅ | ❌ | ❌ | 1 |
 | `aten::hamming_window` | `TorchSharp.torch.hamming_window` | ✅ | ❌ | ✅ | ❌ | ❌ | 2 |
 | `aten::hann_window` | `TorchSharp.torch.hann_window` | ✅ | ❌ | ✅ | ❌ | ❌ | 2 |
-| `aten::hardtanh` | `TorchSharp.torch+Tensor.hardtanh` | ✅ | ❌ | ✅ | ❌ | ❌ | 0 |
-| `aten::heaviside` | `TorchSharp.torch.heaviside` | ✅ | ❌ | ✅ | ❌ | ❌ | 2 |
 | `aten::index_select` | `TorchSharp.torch.index_select` | ✅ | ❌ | ✅ | ❌ | ❌ | 14 |
 | `aten::instance_norm` | `TorchSharp.Modules.InstanceNorm` | ✅ | ❌ | ✅ | ❌ | ❌ | 9 |
 | `aten::is_nonzero` | `TorchSharp.torch.is_nonzero` | ✅ | ❌ | ✅ | ❌ | ❌ | 9 |
-| `aten::isclose` | `TorchSharp.torch.isclose` | ✅ | ❌ | ✅ | ❌ | ❌ | 3 |
-| `aten::isfinite` | `TorchSharp.torch.isfinite` | ✅ | ❌ | ✅ | ❌ | ❌ | 3 |
-| `aten::isneginf` | `TorchSharp.torch.isneginf` | ✅ | ❌ | ✅ | ❌ | ❌ | 3 |
-| `aten::isposinf` | `TorchSharp.torch.isposinf` | ✅ | ❌ | ✅ | ❌ | ❌ | 3 |
 | `aten::linalg_vector_norm` | `TorchSharp.torch+linalg.vector_norm` | ✅ | ❌ | ✅ | ❌ | ❌ | 9 |
 | `aten::linspace` | `TorchSharp.torch.linspace` | ✅ | ❌ | ✅ | ❌ | ❌ | 3 |
 | `aten::log_sigmoid` | `TorchSharp.torch+Tensor.log_sigmoid` | ✅ | ❌ | ✅ | ❌ | ❌ | 9 |
 | `aten::logcumsumexp` | `TorchSharp.torch.logcumsumexp` | ✅ | ❌ | ✅ | ❌ | ❌ | 2 |
 | `aten::logdet` | `TorchSharp.torch.logdet` | ✅ | ❌ | ✅ | ❌ | ❌ | 2 |
-| `aten::logit` | `TorchSharp.torch.logit` | ✅ | ❌ | ✅ | ❌ | ❌ | 4 |
 | `aten::logsumexp` | `TorchSharp.torch.logsumexp` | ✅ | ❌ | ✅ | ❌ | ❌ | 3 |
-| `aten::masked_fill.Scalar` | `TorchSharp.torch+Tensor.masked_fill` | ✅ | ❌ | ✅ | ❌ | ❌ | 4 |
-| `aten::masked_fill.Tensor` | `TorchSharp.torch+Tensor.masked_fill` | ✅ | ❌ | ✅ | ❌ | ❌ | 4 |
-| `aten::max_pool2d_with_indices` | `TorchSharp.torch+nn+functional.max_pool2d_with_indices` | ✅ | ❌ | ✅ | ❌ | ❌ | 72 |
+| `aten::max_pool2d_with_indices` | `TorchSharp.torch+nn+functional.max_pool2d_with_indices` | ✅ | ❌ | ✅ | ❌ | ❌ | 73 |
 | `aten::mse_loss` | `TorchSharp.Modules.MSELoss` | ✅ | ❌ | ✅ | ❌ | ❌ | 3 |
 | `aten::multinomial` | `TorchSharp.torch.multinomial` | ✅ | ❌ | ✅ | ❌ | ❌ | 2 |
 | `aten::narrow` | `TorchSharp.torch.narrow` | ✅ | ❌ | ✅ | ❌ | ❌ | 3 |
@@ -498,19 +520,19 @@ Current versions and direct dependencies are read from the publishable `Onnxify.
 | `aten::new_zeros` | `TorchSharp.torch+Tensor.new_zeros` | ✅ | ❌ | ✅ | ❌ | ❌ | 13 |
 | `aten::nll_loss` | `TorchSharp.Modules.NLLLoss` | ✅ | ❌ | ✅ | ❌ | ❌ | 3 |
 | `aten::normal.Tensor_Tensor` | `TorchSharp.torch.normal` | ✅ | ❌ | ✅ | ❌ | ❌ | 5 |
-| `aten::normal.Tensor_float` | `TorchSharp.torch.normal` | ✅ | ❌ | ✅ | ❌ | ❌ | 13 |
-| `aten::normal.float_Tensor` | `TorchSharp.torch.normal` | ✅ | ❌ | ✅ | ❌ | ❌ | 13 |
-| `aten::normal.float_float` | `TorchSharp.torch.normal` | ✅ | ❌ | ✅ | ❌ | ❌ | 13 |
+| `aten::normal.Tensor_float` | `TorchSharp.torch.normal` | ✅ | ❌ | ✅ | ❌ | ❌ | 15 |
+| `aten::normal.float_Tensor` | `TorchSharp.torch.normal` | ✅ | ❌ | ✅ | ❌ | ❌ | 15 |
+| `aten::normal.float_float` | `TorchSharp.torch.normal` | ✅ | ❌ | ✅ | ❌ | ❌ | 15 |
 | `aten::ones` | `TorchSharp.torch.ones` | ✅ | ❌ | ✅ | ❌ | ❌ | 8 |
 | `aten::ones_like` | `TorchSharp.torch.ones_like` | ✅ | ❌ | ✅ | ❌ | ❌ | 10 |
 | `aten::pixel_shuffle` | `TorchSharp.Modules.PixelShuffle` | ✅ | ❌ | ✅ | ❌ | ❌ | 0 |
 | `aten::pixel_unshuffle` | `TorchSharp.Modules.PixelUnshuffle` | ✅ | ❌ | ✅ | ❌ | ❌ | 0 |
-| `aten::rand` | `TorchSharp.torch.rand` | ✅ | ❌ | ✅ | ❌ | ❌ | 18 |
-| `aten::rand_like` | `TorchSharp.torch.rand_like` | ✅ | ❌ | ✅ | ❌ | ❌ | 16 |
+| `aten::rand` | `TorchSharp.torch.rand` | ✅ | ❌ | ✅ | ❌ | ❌ | 21 |
+| `aten::rand_like` | `TorchSharp.torch.rand_like` | ✅ | ❌ | ✅ | ❌ | ❌ | 19 |
 | `aten::randint` | `TorchSharp.torch.randint` | ✅ | ❌ | ✅ | ❌ | ❌ | 3 |
 | `aten::randint.low` | `TorchSharp.torch.randint` | ✅ | ❌ | ✅ | ❌ | ❌ | 4 |
 | `aten::randint_like` | `TorchSharp.torch.randint_like` | ✅ | ❌ | ✅ | ❌ | ❌ | 5 |
-| `aten::randint_like.low_dtype` | `TorchSharp.torch.randint_like` | ✅ | ❌ | ✅ | ❌ | ❌ | 12 |
+| `aten::randint_like.low_dtype` | `TorchSharp.torch.randint_like` | ✅ | ❌ | ✅ | ❌ | ❌ | 13 |
 | `aten::randn` | `TorchSharp.torch.randn` | ✅ | ❌ | ✅ | ❌ | ❌ | 2 |
 | `aten::randn_like` | `TorchSharp.torch.randn_like` | ✅ | ❌ | ✅ | ❌ | ❌ | 4 |
 | `aten::reflection_pad1d` | `TorchSharp.Modules.ReflectionPad1d` | ✅ | ❌ | ✅ | ❌ | ❌ | 0 |
@@ -526,19 +548,12 @@ Current versions and direct dependencies are read from the publishable `Onnxify.
 | `aten::roll` | `TorchSharp.torch.roll` | ✅ | ❌ | ✅ | ❌ | ❌ | 3 |
 | `aten::select.int` | `TorchSharp.torch.select` | ✅ | ❌ | ✅ | ❌ | ❌ | 9 |
 | `aten::signbit` | `TorchSharp.torch.signbit` | ✅ | ❌ | ✅ | ❌ | ❌ | 3 |
-| `aten::sinc` | `TorchSharp.torch.sinc` | ✅ | ❌ | ✅ | ❌ | ❌ | 6 |
-| `aten::sort` | `TorchSharp.torch.sort` | ✅ | ❌ | ✅ | ❌ | ❌ | 26 |
-| `aten::special_erfc` | `TorchSharp.torch.erfc` | ✅ | ❌ | ✅ | ❌ | ❌ | 5 |
+| `aten::sort` | `TorchSharp.torch.sort` | ✅ | ❌ | ✅ | ❌ | ❌ | 28 |
 | `aten::special_erfcx` | `TorchSharp.torch+special.erfcx` | ✅ | ❌ | ✅ | ❌ | ❌ | 3 |
-| `aten::special_expm1` | `TorchSharp.torch.expm1` | ✅ | ❌ | ✅ | ❌ | ❌ | 4 |
-| `aten::special_sinc` | `TorchSharp.torch.sinc` | ✅ | ❌ | ✅ | ❌ | ❌ | 6 |
 | `aten::stack` | `TorchSharp.torch.stack` | ✅ | ❌ | ✅ | ❌ | ❌ | 2 |
-| `aten::tensor.bool` | `TorchSharp.torch.tensor` | ✅ | ❌ | ✅ | ❌ | ❌ | 56 |
-| `aten::tensor.float` | `TorchSharp.torch.tensor` | ✅ | ❌ | ✅ | ❌ | ❌ | 56 |
-| `aten::tensor.int` | `TorchSharp.torch.tensor` | ✅ | ❌ | ✅ | ❌ | ❌ | 51 |
-| `aten::xlogy.Scalar_Other` | `TorchSharp.torch.xlogy` | ✅ | ❌ | ✅ | ❌ | ❌ | 2 |
-| `aten::xlogy.Scalar_Self` | `TorchSharp.torch.xlogy` | ✅ | ❌ | ✅ | ❌ | ❌ | 2 |
-| `aten::xlogy.Tensor` | `TorchSharp.torch.xlogy` | ✅ | ❌ | ✅ | ❌ | ❌ | 2 |
+| `aten::tensor.bool` | `TorchSharp.torch.tensor` | ✅ | ❌ | ✅ | ❌ | ❌ | 59 |
+| `aten::tensor.float` | `TorchSharp.torch.tensor` | ✅ | ❌ | ✅ | ❌ | ❌ | 60 |
+| `aten::tensor.int` | `TorchSharp.torch.tensor` | ✅ | ❌ | ✅ | ❌ | ❌ | 54 |
 | `aten::zeros` | `TorchSharp.torch.zeros` | ✅ | ❌ | ✅ | ❌ | ❌ | 5 |
 | `aten::zeros_like` | `TorchSharp.torch.zeros_like` | ✅ | ❌ | ✅ | ❌ | ❌ | 7 |
 | `math::trunc` | `TorchSharp.torch.trunc` | ✅ | ❌ | ✅ | ❌ | ❌ | 2 |
@@ -553,7 +568,7 @@ Current versions and direct dependencies are read from the publishable `Onnxify.
 | `aten::_prelu_kernel` | `TorchSharp.torch+Tensor.prelu` | ✅ | ❌ | ❌ | ❌ | ❌ | 0 |
 | `aten::_scaled_dot_product_efficient_attention` | `TorchSharp.torch+nn+functional.scaled_dot_product_attention` | ✅ | ❌ | ❌ | ❌ | ❌ | 2 |
 | `aten::_scaled_dot_product_flash_attention` | `TorchSharp.torch+nn+functional.scaled_dot_product_attention` | ✅ | ❌ | ❌ | ❌ | ❌ | 2 |
-| `aten::_scaled_dot_product_flash_attention_for_cpu` | `TorchSharp.torch+nn+functional.scaled_dot_product_attention` | ✅ | ❌ | ❌ | ❌ | ❌ | 97 |
+| `aten::_scaled_dot_product_flash_attention_for_cpu` | `TorchSharp.torch+nn+functional.scaled_dot_product_attention` | ✅ | ❌ | ❌ | ❌ | ❌ | 98 |
 | `aten::_unique` | `TorchSharp.torch.unique` | ✅ | ❌ | ❌ | ❌ | ❌ | 0 |
 | `aten::_unique2` | `TorchSharp.torch.unique` | ✅ | ❌ | ❌ | ❌ | ❌ | 0 |
 | `aten::_unsafe_index.Tensor` | `TorchSharp.torch+Tensor.index` | ✅ | ❌ | ❌ | ❌ | ❌ | 6 |
@@ -567,9 +582,6 @@ Current versions and direct dependencies are read from the publishable `Onnxify.
 | `aten::einsum` | `TorchSharp.torch.einsum` | ✅ | ❌ | ❌ | ❌ | ❌ | 0 |
 | `aten::embedding_bag` | `TorchSharp.Modules.EmbeddingBag` | ✅ | ❌ | ❌ | ❌ | ❌ | 0 |
 | `aten::embedding_bag.padding_idx` | `TorchSharp.Modules.EmbeddingBag` | ✅ | ❌ | ❌ | ❌ | ❌ | 2 |
-| `aten::fake_quantize_per_channel_affine` | `TorchSharp.torch.fake_quantize_per_channel_affine` | ✅ | ❌ | ❌ | ❌ | ❌ | 5 |
-| `aten::fake_quantize_per_tensor_affine` | `TorchSharp.torch.fake_quantize_per_tensor_affine` | ✅ | ❌ | ❌ | ❌ | ❌ | 5 |
-| `aten::fake_quantize_per_tensor_affine.tensor_qparams` | `TorchSharp.torch.fake_quantize_per_tensor_affine` | ✅ | ❌ | ❌ | ❌ | ❌ | 5 |
 | `aten::getitem` | `TorchSharp.torch+Tensor.TensorItems[indexer]` | ✅ | ❌ | ❌ | ❌ | ❌ | 0 |
 | `aten::grid_sampler` | `TorchSharp.torch+nn+functional.grid_sample` | ✅ | ❌ | ❌ | ❌ | ❌ | 0 |
 | `aten::grid_sampler_2d` | `TorchSharp.torch+nn+functional.grid_sample` | ✅ | ❌ | ❌ | ❌ | ❌ | 0 |
@@ -577,21 +589,21 @@ Current versions and direct dependencies are read from the publishable `Onnxify.
 | `aten::im2col` | `TorchSharp.torch+Tensor.unfold` | ✅ | ❌ | ❌ | ❌ | ❌ | 0 |
 | `aten::index.Tensor` | `TorchSharp.torch+Tensor.index` | ✅ | ❌ | ❌ | ❌ | ❌ | 5 |
 | `aten::index_put` | `TorchSharp.torch+Tensor.index_put_` | ✅ | ❌ | ❌ | ❌ | ❌ | 5 |
-| `aten::lift_fresh_copy` | `TorchSharp.torch.tensor` | ✅ | ❌ | ❌ | ❌ | ❌ | 52 |
+| `aten::lift_fresh_copy` | `TorchSharp.torch.tensor` | ✅ | ❌ | ❌ | ❌ | ❌ | 55 |
 | `aten::linalg_cross` | `TorchSharp.torch.cross` | ✅ | ❌ | ❌ | ❌ | ❌ | 2 |
 | `aten::mH` | `TorchSharp.torch+Tensor.mH` | ✅ | ❌ | ❌ | ❌ | ❌ | 0 |
 | `aten::mT` | `TorchSharp.torch+Tensor.mT` | ✅ | ❌ | ❌ | ❌ | ❌ | 0 |
 | `aten::masked_scatter` | `TorchSharp.torch+Tensor.masked_scatter` | ✅ | ❌ | ❌ | ❌ | ❌ | 2 |
-| `aten::max_pool1d_with_indices` | `TorchSharp.torch+nn+functional.max_pool1d_with_indices` | ✅ | ❌ | ❌ | ❌ | ❌ | 71 |
-| `aten::max_pool3d_with_indices` | `TorchSharp.torch+nn+functional.max_pool3d_with_indices` | ✅ | ❌ | ❌ | ❌ | ❌ | 71 |
+| `aten::max_pool1d_with_indices` | `TorchSharp.torch+nn+functional.max_pool1d_with_indices` | ✅ | ❌ | ❌ | ❌ | ❌ | 72 |
+| `aten::max_pool3d_with_indices` | `TorchSharp.torch+nn+functional.max_pool3d_with_indices` | ✅ | ❌ | ❌ | ❌ | ❌ | 72 |
 | `aten::new_empty_strided` | `TorchSharp.torch.empty_strided` | ✅ | ❌ | ❌ | ❌ | ❌ | 18 |
 | `aten::nll_loss_forward` | `TorchSharp.Modules.NLLLoss` | ✅ | ❌ | ❌ | ❌ | ❌ | 6 |
 | `aten::normal_functional` | `TorchSharp.torch.normal` | ✅ | ❌ | ❌ | ❌ | ❌ | 6 |
 | `aten::polar` | `TorchSharp.torch.polar` | ✅ | ❌ | ❌ | ❌ | ❌ | 0 |
-| `aten::scalar_tensor` | `TorchSharp.torch.tensor` | ✅ | ❌ | ❌ | ❌ | ❌ | 51 |
+| `aten::scalar_tensor` | `TorchSharp.torch.tensor` | ✅ | ❌ | ❌ | ❌ | ❌ | 54 |
 | `aten::scaled_dot_product_attention` | `TorchSharp.torch+nn+functional.scaled_dot_product_attention` | ✅ | ❌ | ❌ | ❌ | ❌ | 2 |
 | `aten::scatter.src` | `TorchSharp.torch.scatter` | ✅ | ❌ | ❌ | ❌ | ❌ | 0 |
-| `aten::scatter.value` | `TorchSharp.torch.scatter` | ✅ | ❌ | ❌ | ❌ | ❌ | 20 |
+| `aten::scatter.value` | `TorchSharp.torch.scatter` | ✅ | ❌ | ❌ | ❌ | ❌ | 22 |
 | `aten::scatter_add` | `TorchSharp.torch.scatter_add` | ✅ | ❌ | ❌ | ❌ | ❌ | 10 |
 | `aten::select_scatter` | `TorchSharp.torch.select_scatter` | ✅ | ❌ | ❌ | ❌ | ❌ | 8 |
 | `aten::slice_scatter` | `TorchSharp.torch.slice_scatter` | ✅ | ❌ | ❌ | ❌ | ❌ | 12 |
@@ -607,7 +619,7 @@ Current versions and direct dependencies are read from the publishable `Onnxify.
 | `aten::view_as_real_copy` | `TorchSharp.torch.view_as_real` | ✅ | ❌ | ❌ | ❌ | ❌ | 23 |
 | `aten::view_copy` | `TorchSharp.torch+Tensor.view` | ✅ | ❌ | ❌ | ❌ | ❌ | 12 |
 | `prims::broadcast_in_dim` | `TorchSharp.torch.broadcast_to` | ✅ | ❌ | ❌ | ❌ | ❌ | 11 |
-| `prims::convert_element_type` | `TorchSharp.torch+Tensor.to_type` | ✅ | ❌ | ❌ | ❌ | ❌ | 44 |
+| `prims::convert_element_type` | `TorchSharp.torch+Tensor.to_type` | ✅ | ❌ | ❌ | ❌ | ❌ | 49 |
 | `prims::device_put` | `TorchSharp.torch+Tensor.to` | ✅ | ❌ | ❌ | ❌ | ❌ | 14 |
 | `quantized_decomposed::dequantize_per_tensor` | `TorchSharp.torch.dequantize` | ✅ | ❌ | ❌ | ❌ | ❌ | 5 |
 | `quantized_decomposed::dequantize_per_tensor.tensor` | `TorchSharp.torch.dequantize` | ✅ | ❌ | ❌ | ❌ | ❌ | 5 |

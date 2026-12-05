@@ -7,11 +7,11 @@ Do not hand-edit this file; rerun the generator instead.
 | --- | --- | --- | --- |
 | `Onnxify` | `0.4.0` | [none] | `Google.Protobuf` `3.34.0`<br>`Grpc.Tools` `2.78.0` (PrivateAssets=all)<br>`System.Collections.Immutable` `9.0.0` (Condition='$(TargetFramework)'=='netstandard2.0')<br>`System.Text.Json` `10.0.9` (Condition='$(TargetFramework)'=='netstandard2.0') |
 | `Onnxify.CLI` | `0.4.0` | `Onnxify`<br>`Onnxify.HuggingFace`<br>`Onnxify.ML`<br>`Onnxify.ML.TorchSharp`<br>`Onnxify.ProjectGenerator`<br>`Onnxify.Safetensors`<br>`Onnxify.TorchSharp` | [none] |
-| `Onnxify.Compiler` | `0.4.0` | `Onnxify` | [none] |
+| `Onnxify.Compiler` | `0.4.0` | `Onnxify`<br>`Onnxify.Safetensors` | `ICSharpCode.Decompiler` `10.0.1.8346`<br>`Microsoft.CodeAnalysis.CSharp` `4.11.0` |
 | `Onnxify.HuggingFace` | `0.4.0` | [none] | [none] |
 | `Onnxify.ML` | `0.4.0` | [none] | [none] |
 | `Onnxify.ML.TorchSharp` | `0.4.0` | `Onnxify.ML` | `TorchSharp` `0.107.0` |
-| `Onnxify.ModelGenerator` | `0.4.0` | `Onnxify`<br>`Onnxify.Compiler` | `Google.Protobuf` `3.34.0` (PrivateAssets=all)<br>`Grpc.Tools` `2.78.0` (PrivateAssets=all)<br>`Microsoft.CodeAnalysis.Analyzers` `3.11.0` (PrivateAssets=all)<br>`Microsoft.CodeAnalysis.CSharp` `4.11.0` (PrivateAssets=all)<br>`System.Collections.Immutable` `9.0.0` (PrivateAssets=all) |
+| `Onnxify.ModelGenerator` | `0.4.0` | `Onnxify`<br>`Onnxify.Compiler` | `Google.Protobuf` `3.34.0` (PrivateAssets=all)<br>`Grpc.Tools` `2.78.0` (PrivateAssets=all)<br>`ICSharpCode.Decompiler` `10.0.1.8346` (PrivateAssets=all)<br>`Microsoft.Bcl.AsyncInterfaces` `10.0.9` (PrivateAssets=all)<br>`Microsoft.CodeAnalysis.Analyzers` `3.11.0` (PrivateAssets=all)<br>`Microsoft.CodeAnalysis.CSharp` `4.11.0` (PrivateAssets=all)<br>`System.Buffers` `4.6.1` (PrivateAssets=all)<br>`System.Collections.Immutable` `9.0.0` (PrivateAssets=all)<br>`System.IO.Pipelines` `10.0.9` (PrivateAssets=all)<br>`System.Memory` `4.6.3` (PrivateAssets=all)<br>`System.Numerics.Vectors` `4.6.1` (PrivateAssets=all)<br>`System.Runtime.CompilerServices.Unsafe` `6.1.2` (PrivateAssets=all)<br>`System.Text.Encodings.Web` `10.0.9` (PrivateAssets=all)<br>`System.Text.Json` `10.0.9` (PrivateAssets=all)<br>`System.Threading.Tasks.Extensions` `4.6.3` (PrivateAssets=all) |
 | `Onnxify.ProjectGenerator` | `0.4.0` | `Onnxify` | [none] |
-| `Onnxify.Safetensors` | `0.4.0` | [none] | [none] |
+| `Onnxify.Safetensors` | `0.4.0` | `Onnxify` | `System.Buffers` `4.6.1`<br>`System.Memory` `4.6.3`<br>`System.Text.Json` `10.0.9` |
 | `Onnxify.TorchSharp` | `0.4.0` | `Onnxify`<br>`Onnxify.Compiler`<br>`Onnxify.Safetensors` | `ICSharpCode.Decompiler` `10.0.1.8346`<br>`Microsoft.ML.OnnxRuntime.Managed` `1.20.2`<br>`TorchSharp` `0.107.0` |
