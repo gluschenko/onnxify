@@ -65,7 +65,7 @@ public sealed class OnnxCompatibilityMetadataGenerator : IIncrementalGenerator
             .ThenBy(x => x.Name, StringComparer.Ordinal)
             .ToArray();
 
-        var wireCompatibleHistoricalSchemas = GetWireCompatibleHistoricalSchemaVersions(schemaRoot.Operators);
+        var nodeStructureCompatibleVersions = GetNodeStructureCompatibleVersions(schemaRoot.Operators);
 
         var historicalSchemaLines = historicalSchemas
             .Select(x => $$"""
@@ -108,9 +108,9 @@ public sealed class OnnxCompatibilityMetadataGenerator : IIncrementalGenerator
             """)
             .ToArray();
 
-        var wireCompatibleHistoricalSchemaLines = wireCompatibleHistoricalSchemas
+        var nodeStructureCompatibleVersionLines = nodeStructureCompatibleVersions
             .Select(x => $$"""
-            wireCompatibleHistoricalSchemas[new OperatorKey({{AsStringLiteral(x.Key.Domain)}}, {{AsStringLiteral(x.Key.Name)}})] = new HashSet<int> { {{string.Join(", ", x.Value)}} };
+            nodeStructureCompatibleVersions[new OperatorKey({{AsStringLiteral(x.Key.Domain)}}, {{AsStringLiteral(x.Key.Name)}})] = new HashSet<int> { {{string.Join(", ", x.Value)}} };
             """)
             .ToArray();
 
@@ -185,12 +185,12 @@ public sealed class OnnxCompatibilityMetadataGenerator : IIncrementalGenerator
                     : string.Empty)}}
             }
 
-            internal static partial void PopulateWireCompatibleHistoricalSchemas(
-                Dictionary<OperatorKey, HashSet<int>> wireCompatibleHistoricalSchemas
+            internal static partial void PopulateNodeStructureCompatibleVersions(
+                Dictionary<OperatorKey, HashSet<int>> nodeStructureCompatibleVersions
             )
             {
-                {{(wireCompatibleHistoricalSchemaLines.Length > 0
-                    ? string.Join("\n", wireCompatibleHistoricalSchemaLines).Indent(2)
+                {{(nodeStructureCompatibleVersionLines.Length > 0
+                    ? string.Join("\n", nodeStructureCompatibleVersionLines).Indent(2)
                     : string.Empty)}}
             }
         }
@@ -244,7 +244,7 @@ public sealed class OnnxCompatibilityMetadataGenerator : IIncrementalGenerator
             .ToDictionary(x => x.Key, x => x.Value);
     }
 
-    internal static IReadOnlyDictionary<(string Domain, string Name), IReadOnlyList<int>> GetWireCompatibleHistoricalSchemaVersions(
+    internal static IReadOnlyDictionary<(string Domain, string Name), IReadOnlyList<int>> GetNodeStructureCompatibleVersions(
         IEnumerable<OperatorSchema> operators
     )
     {
@@ -259,7 +259,7 @@ public sealed class OnnxCompatibilityMetadataGenerator : IIncrementalGenerator
                     .ToArray();
                 var latest = versions[versions.Length - 1];
                 var compatibleVersions = versions
-                    .Where(schema => IsWireCompatibleWithCurrentSchema(schema, latest))
+                    .Where(schema => CanRepresentHistoricalSchemaWithCurrentNode(schema, latest))
                     .Select(schema => schema.SinceVersion)
                     .ToArray();
 
@@ -272,7 +272,7 @@ public sealed class OnnxCompatibilityMetadataGenerator : IIncrementalGenerator
             .ToDictionary(x => x.Key, x => x.Value);
     }
 
-    private static bool IsWireCompatibleWithCurrentSchema(OperatorSchema historical, OperatorSchema current)
+    private static bool CanRepresentHistoricalSchemaWithCurrentNode(OperatorSchema historical, OperatorSchema current)
     {
         if (!string.Equals(GetInputOutputStructuralSignature(historical), GetInputOutputStructuralSignature(current), StringComparison.Ordinal))
         {
