@@ -114,148 +114,156 @@ For OXY-019 and subtasks OXY-020—OXY-027, read the relevant dedicated pages be
 
 ## Code Style
 
-- Prefer explicit multi-line wrapping for long or intentionally expanded method declarations and method calls.
-- In this repo, when a method declaration or invocation is split across multiple lines, put the closing parenthesis on its own line instead of attaching it to the last argument line.
-- Apply the same rule to constructors and other argument lists when the call or declaration is formatted vertically.
+- These C# formatting rules apply to all code in the repository, regardless of package or domain.
+- Prefer explicit multi-line wrapping for long or intentionally expanded method and constructor declarations and invocations.
+- Keep short calls with up to three arguments on one line when they fit, including constructor initializers such as `: base(name)`.
+- For method and constructor invocations with more than three arguments, name every argument and put each argument on its own line. Put the trailing closing parenthesis on its own line, followed by the call's semicolon or enclosing delimiter.
+- For method and constructor declarations with more than three parameters, put each parameter on its own line and put the closing parenthesis on its own line.
+- When a multi-line invocation is a tuple element, prefer keeping the tuple opener with its first element and put both closing parentheses together after the invocation arguments, as `)),`. If the tuple itself is formatted vertically, put the invocation and tuple closes on separate lines. Keep simple single-line invocations together with their tuple close, for example `("status", GetStatus()),`.
 - Name constants in C++-style uppercase snake case rather than PascalCase.
 - Assign an explicit numeric value to every enum member, including the first member; never rely on implicit enum numbering. Use `0` for `Unknown`, `None`, `Undefined`, or another intentional default/sentinel value; start at `1` when zero is not a valid member. Keep existing wire/public values stable unless a deliberate contract change is required, and use explicit powers of two for `[Flags]` enums.
 
 Preferred declaration style:
 
 ```csharp
-public void SomeMethod(
-    int a,
-    int b,
-    int c
+public Report CreateReport(
+    string title,
+    IReadOnlyList<ReportSection> sections,
+    ReportFormat format,
+    DateTimeOffset generatedAt
 )
 {
-    // ...
+    return new Report(
+        title: title,
+        sections: sections,
+        format: format,
+        generatedAt: generatedAt
+    );
 }
 ```
 
-Preferred invocation style:
+Preferred method invocation style:
 
 ```csharp
-SomeMethod(
-    a: 1,
-    b: 2,
-    c: 4
+var report = CreateReport(
+    title: "Daily summary",
+    sections: BuildSections(
+        source: source,
+        includeArchived: false
+    ),
+    format: ReportFormat.Markdown,
+    generatedAt: clock.GetUtcNow()
 );
 ```
 
-- Keep short calls with up to three arguments on one line when they fit, including constructor initializers such as `: base(name)`.
-- For method and constructor invocations with more than three arguments, name every argument and put each argument on its own line. Put the trailing closing parenthesis on its own line, followed by the call's semicolon or enclosing delimiter.
-- For method and constructor declarations with more than three parameters, put each parameter on its own line and put the closing parenthesis on its own line.
+Constructor declarations and invocations follow the same rule:
 
-- When a multi-line invocation is a tuple element, prefer keeping the tuple opener with its first element and put both closing parentheses together after the invocation arguments, as `)),`. If the tuple itself is formatted vertically, put the invocation and tuple closes on separate lines. Keep simple single-line invocations together with their tuple close, for example `("bn", BatchNorm2d(16)),`.
+```csharp
+public Report(
+    string name,
+    string title,
+    IReadOnlyList<ReportSection> sections,
+    ReportFormat format,
+    DateTimeOffset generatedAt
+) : base(name)
+{
+    // Assign the report properties.
+}
 
-Preferred nested invocation style:
+var report = new Report(
+    name: "daily-summary",
+    title: "Daily summary",
+    sections: BuildSections(source),
+    format: ReportFormat.Markdown,
+    generatedAt: clock.GetUtcNow()
+);
+```
+
+For a multi-line call inside a tuple, prefer this layout:
+
+```csharp
+var sections = new[]
+{
+    ("overview", CreateSection(
+        title: "Overview",
+        items: FilterItems(report.Items)
+    )),
+    ("status", GetStatus())
+};
+```
+
+If the tuple itself needs vertical layout, use this form:
+
+```csharp
+var section = (
+    "overview",
+    CreateSection(
+        title: "Overview",
+        items: FilterItems(report.Items)
+    )
+);
+```
+
+Apply the same closing-parenthesis layout to other nested method calls:
+
+```csharp
+var path = ResolvePath(
+    root: configuration.RootPath,
+    fileName: GetReportFileName(
+        date: clock.GetUtcNow(),
+        format: ReportFormat.Markdown
+    ),
+    createDirectory: true,
+    overwrite: false
+);
+```
+
+The same general C# rules apply to TorchSharp model code:
 
 ```csharp
 _features = Sequential(
-    ("stem",
-        Sequential(
-            ("conv", Conv2d(
-                inputChannels: 3,
-                outputChannels: 16,
-                kernel_size: 3,
-                stride: 2,
-                padding: 1
-            )),
-            ("bn", BatchNorm2d(16)),
-            ("relu6", ReLU6())
-        )
-    ),
-    ("flatten", Flatten())
-);
-```
-
-Use the same layout for constructor declarations and constructor initializers:
-
-```csharp
-public MiniMobileNet(
-    string name,
-    int numClasses,
-    long inputChannels,
-    long featureChannels
-) : base(name)
-{
-    _features = Sequential(
-        ("stem", ConvBnReLU6(
-            inputChannels: inputChannels,
-            outputChannels: featureChannels,
+    ("stem", Sequential(
+        ("conv", Conv2d(
+            inputChannels: 3,
+            outputChannels: 16,
+            kernel_size: 3,
             stride: 2,
-            kernelSize: 3,
             padding: 1
         )),
-        ("block1", DepthwiseSeparableBlock(featureChannels, featureChannels * 2, stride: 1))
-    );
-    _classifier = Linear(featureChannels * 2, numClasses);
-}
-
-var model = new MiniMobileNet(
-    name: "mini_mobilenet",
-    numClasses: 10,
-    inputChannels: 3,
-    featureChannels: 32
-);
-```
-
-Apply it to method declarations and nested method calls as well:
-
-```csharp
-private static Module<Tensor, Tensor> ConvBnReLU6(
-    long inputChannels,
-    long outputChannels,
-    long stride,
-    long kernelSize,
-    long padding
-)
-{
-    return Sequential(
-        ("conv", Conv2d(
-            inputChannels: inputChannels,
-            outputChannels: outputChannels,
-            kernel_size: kernelSize,
-            stride: stride,
-            padding: padding
-        )),
-        ("bn", BatchNorm2d(outputChannels)),
+        ("bn", BatchNorm2d(16)),
         ("relu6", ReLU6())
-    );
-}
-```
-
-Alternative when the tuple itself is laid out vertically:
-
-```csharp
-(
-    "conv",
-    Conv2d(
-        inputChannels: inputChannels,
-        outputChannels: outputChannels,
-        kernel_size: kernelSize,
-        stride: stride,
-        padding: padding
-    )
-),
+    )),
+    ("depthwise", Conv2d(
+        inputChannels: 16,
+        outputChannels: 16,
+        kernel_size: 3,
+        stride: 1,
+        padding: 1,
+        groups: 16
+    )),
+    ("pointwise", Conv2d(16, 32, kernel_size: 1)),
+    ("pool", AdaptiveAvgPool2d(1)),
+    ("flatten", Flatten())
+);
 ```
 
 Avoid this style when using vertical argument layout:
 
 ```csharp
-public void SomeMethod(
-    int a,
-    int b,
-    int c)
+public Report CreateReport(
+    string title,
+    IReadOnlyList<ReportSection> sections,
+    ReportFormat format,
+    DateTimeOffset generatedAt)
 {
-    // ...
+    return new Report(title, sections, format, generatedAt);
 }
 
-SomeMethod(
-    a,
-    b,
-    c);
+var report = CreateReport(
+    "Daily summary",
+    sections,
+    ReportFormat.Markdown,
+    clock.GetUtcNow());
 ```
 
 Preferred constant naming:
