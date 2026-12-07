@@ -1685,6 +1685,66 @@ public sealed class BooleanPointwiseCompilerTests
         Assert.Equal(expected, ExecuteGeneratedUnaryModule(generated, inputValues));
     }
 
+    [Theory]
+    [InlineData("logical_and", "And", "left.logical_and(right)")]
+    [InlineData("logical_or", "Or", "torch.logical_or(left, right)")]
+    [InlineData("logical_xor", "Xor", "left.logical_xor(right)")]
+    public void LogicalBinaryCastsNumericTensorInputsToBooleanLikeTorchLib(
+        string torchName,
+        string onnxName,
+        string expression)
+    {
+        // TorchLib: third_party/onnxscript/onnxscript/function_libs/torch_lib/ops/core.py::aten_logical_and/or/xor.
+        // ONNX Runtime: third_party/onnxruntime/onnxruntime/core/providers/cpu/math/element_wise_ops.cc (Cast, And, Or, Xor).
+        var leftValues = new[] { 0f, 1f, -2f, float.NaN, 0f, 3f };
+        var rightValues = new[] { 0f, 4f, 0f };
+        bool IsTruthy(float value) => value != 0f;
+        var expected = new bool[leftValues.Length];
+        for (var index = 0; index < expected.Length; index++)
+        {
+            var left = IsTruthy(leftValues[index]);
+            var right = IsTruthy(rightValues[index % rightValues.Length]);
+            expected[index] = torchName switch
+            {
+                "logical_and" => left && right,
+                "logical_or" => left || right,
+                _ => left ^ right,
+            };
+        }
+
+        var source = $"public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor left, global::TorchSharp.torch.Tensor right) {{ return {expression}; }}";
+        var tree = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(
+            source,
+            CompilerTestSource.Float32("left"),
+            CompilerTestSource.Float32("right")));
+
+        Assert.True(tree.IsSuccess, FormatDiagnostics(tree.Diagnostics));
+        Assert.Equal(
+            ["Cast", "Cast", onnxName],
+            tree.Value!.Operations.OfType<CompilerOnnxStep>().Select(static operation => operation.Descriptor.Name));
+
+        var emitted = Compiler.GenerateOnnx(tree.Value);
+        Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+        Assert.Equal(
+            ["Cast", "Cast", onnxName],
+            emitted.Value!.Graph.Nodes.Select(static node => node.OpType));
+        Assert.Equal(expected, ExecuteOnnx(emitted.Value, leftValues, rightValues));
+
+        var generated = Compiler.GenerateSourceCode(tree.Value);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        Assert.Equal(expected, ExecuteGeneratedModule(generated, leftValues, rightValues, emitted.Value));
+
+        using var eagerLeft = global::TorchSharp.torch.tensor(leftValues, [2L, 3L], dtype: global::TorchSharp.torch.ScalarType.Float32);
+        using var eagerRight = global::TorchSharp.torch.tensor(rightValues, [3L], dtype: global::TorchSharp.torch.ScalarType.Float32);
+        using var eagerOutput = torchName switch
+        {
+            "logical_and" => global::TorchSharp.torch.logical_and(eagerLeft, eagerRight),
+            "logical_or" => global::TorchSharp.torch.logical_or(eagerLeft, eagerRight),
+            _ => global::TorchSharp.torch.logical_xor(eagerLeft, eagerRight),
+        };
+        Assert.Equal(expected, eagerOutput.data<bool>().ToArray());
+    }
+
     [Fact]
     public void IsNaNMappingIsBidirectionalAndMatchesOnnxRuntime()
     {
