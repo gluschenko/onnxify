@@ -80,6 +80,18 @@ For OXY-019 and subtasks OXY-020—OXY-027, read the relevant dedicated pages be
 - Keep placeholder or future-facing projects small unless the user explicitly asks to expand them.
 - Prefer focused, repo-consistent edits over broad reorganizations. This repo is still evolving.
 
+## Typed ONNX Nodes By Default
+
+- Prefer the generated `Onnxify.<Operator>` node for an ONNX operator when the generated representation preserves the exact schema form required by the model's imported opset. Construct it through its generated input/output options; in the compiler, use `CompilerOperator<TNode>` and register schema reconstruction in `CompilerTypedNodeFactory`.
+- Keep `CompilerTypedNodeFactory.Create<TNode>` typed. Do not add a generic `OnnxNode` fallback or optional operator-name/domain arguments to make an untyped node fit the typed factory.
+- Do not declare a standard operator's `NodeType` as `typeof(OnnxNode)` when Onnxify generates its type. Generated node classes inherit from `OnnxNode`; check exact runtime type or the generated type rather than treating the base class as the operator representation.
+- Before a typed-node migration, inspect the operator's ONNX schema history and the model's imported opset. Generated classes may model a latest or union schema; typed construction can add defaults, change input counts, or convert a legacy attribute into a newer input form.
+- Check known transitions such as Cast-24 (adds `round_mode`; `to` remains an attribute), Clip-11 (bounds attributes to inputs), Reshape-14 (`allowzero`), Shape-15 (`start`/`end`), and Squeeze/Unsqueeze/ReduceSum-13 (axes attribute to input).
+- Preserve opset-aware compatibility branches and legacy attributes. If typed projection changes or cannot represent the imported node's exact wire structure, keep that raw node as the operation's single stored node and re-emit it unchanged; create a typed projection only transiently for compiler-side interpretation. Do not store a second `OriginalNode` beside the typed node. Do not delete a compatibility branch or generic-node fallback solely to reduce `OnnxNode` usage; retire it only after round-trip coverage proves the behavior for all affected opset forms.
+- Before directly constructing `OnnxNode`, check whether the generated schema can represent the operator and its attributes. If the type is missing, inspect and update the source-generator schema inputs when appropriate.
+- Direct `OnnxNode` construction is an exceptional escape hatch for cases with no generated representation, such as a compiler-owned custom-domain identity that must preserve its operator name for round-trip recognition, or an imported schema form that generated construction would rewrite. Isolate the exception, document why typed emission changes the wire form, and add focused coverage for the preserved semantics.
+- A generic node received while importing a model is not by itself a reason to create another generic node. First compare the typed projection's inputs, outputs, attributes, defaults, and metadata with the imported node. Keep the raw form when any difference would affect opset compatibility or semantics.
+
 ## Ownership Rules
 
 - Put library semantics in `src/Onnxify` and `src/Onnxify.TorchSharp`, not in docs-only or sample-only projects.
@@ -102,49 +114,156 @@ For OXY-019 and subtasks OXY-020—OXY-027, read the relevant dedicated pages be
 
 ## Code Style
 
-- Prefer explicit multi-line wrapping for long or intentionally expanded method declarations and method calls.
-- In this repo, when a method declaration or invocation is split across multiple lines, put the closing parenthesis on its own line instead of attaching it to the last argument line.
-- Apply the same rule to constructors and other argument lists when the call or declaration is formatted vertically.
+- These C# formatting rules apply to all code in the repository, regardless of package or domain.
+- Prefer explicit multi-line wrapping for long or intentionally expanded method and constructor declarations and invocations.
+- Keep short calls with up to three arguments on one line when they fit, including constructor initializers such as `: base(name)`.
+- For method and constructor invocations with more than three arguments, name every argument and put each argument on its own line. Put the trailing closing parenthesis on its own line, followed by the call's semicolon or enclosing delimiter.
+- For method and constructor declarations with more than three parameters, put each parameter on its own line and put the closing parenthesis on its own line.
+- When a multi-line invocation is a tuple element, prefer keeping the tuple opener with its first element and put both closing parentheses together after the invocation arguments, as `)),`. If the tuple itself is formatted vertically, put the invocation and tuple closes on separate lines. Keep simple single-line invocations together with their tuple close, for example `("status", GetStatus()),`.
 - Name constants in C++-style uppercase snake case rather than PascalCase.
+- Assign an explicit numeric value to every enum member, including the first member; never rely on implicit enum numbering. Use `0` for `Unknown`, `None`, `Undefined`, or another intentional default/sentinel value; start at `1` when zero is not a valid member. Keep existing wire/public values stable unless a deliberate contract change is required, and use explicit powers of two for `[Flags]` enums.
 
 Preferred declaration style:
 
 ```csharp
-public void SomeMethod(
-    int a,
-    int b,
-    int c
+public Report CreateReport(
+    string title,
+    IReadOnlyList<ReportSection> sections,
+    ReportFormat format,
+    DateTimeOffset generatedAt
 )
 {
-    // ...
+    return new Report(
+        title: title,
+        sections: sections,
+        format: format,
+        generatedAt: generatedAt
+    );
 }
 ```
 
-Preferred invocation style:
+Preferred method invocation style:
 
 ```csharp
-SomeMethod(
-    a: 1,
-    b: 2,
-    c: 4
+var report = CreateReport(
+    title: "Daily summary",
+    sections: BuildSections(
+        source: source,
+        includeArchived: false
+    ),
+    format: ReportFormat.Markdown,
+    generatedAt: clock.GetUtcNow()
+);
+```
+
+Constructor declarations and invocations follow the same rule:
+
+```csharp
+public Report(
+    string name,
+    string title,
+    IReadOnlyList<ReportSection> sections,
+    ReportFormat format,
+    DateTimeOffset generatedAt
+) : base(name)
+{
+    // Assign the report properties.
+}
+
+var report = new Report(
+    name: "daily-summary",
+    title: "Daily summary",
+    sections: BuildSections(source),
+    format: ReportFormat.Markdown,
+    generatedAt: clock.GetUtcNow()
+);
+```
+
+For a multi-line call inside a tuple, prefer this layout:
+
+```csharp
+var sections = new[]
+{
+    ("overview", CreateSection(
+        title: "Overview",
+        items: FilterItems(report.Items)
+    )),
+    ("status", GetStatus())
+};
+```
+
+If the tuple itself needs vertical layout, use this form:
+
+```csharp
+var section = (
+    "overview",
+    CreateSection(
+        title: "Overview",
+        items: FilterItems(report.Items)
+    )
+);
+```
+
+Apply the same closing-parenthesis layout to other nested method calls:
+
+```csharp
+var path = ResolvePath(
+    root: configuration.RootPath,
+    fileName: GetReportFileName(
+        date: clock.GetUtcNow(),
+        format: ReportFormat.Markdown
+    ),
+    createDirectory: true,
+    overwrite: false
+);
+```
+
+The same general C# rules apply to TorchSharp model code:
+
+```csharp
+_features = Sequential(
+    ("stem", Sequential(
+        ("conv", Conv2d(
+            inputChannels: 3,
+            outputChannels: 16,
+            kernel_size: 3,
+            stride: 2,
+            padding: 1
+        )),
+        ("bn", BatchNorm2d(16)),
+        ("relu6", ReLU6())
+    )),
+    ("depthwise", Conv2d(
+        inputChannels: 16,
+        outputChannels: 16,
+        kernel_size: 3,
+        stride: 1,
+        padding: 1,
+        groups: 16
+    )),
+    ("pointwise", Conv2d(16, 32, kernel_size: 1)),
+    ("pool", AdaptiveAvgPool2d(1)),
+    ("flatten", Flatten())
 );
 ```
 
 Avoid this style when using vertical argument layout:
 
 ```csharp
-public void SomeMethod(
-    int a,
-    int b,
-    int c)
+public Report CreateReport(
+    string title,
+    IReadOnlyList<ReportSection> sections,
+    ReportFormat format,
+    DateTimeOffset generatedAt)
 {
-    // ...
+    return new Report(title, sections, format, generatedAt);
 }
 
-SomeMethod(
-    a,
-    b,
-    c);
+var report = CreateReport(
+    "Daily summary",
+    sections,
+    ReportFormat.Markdown,
+    clock.GetUtcNow());
 ```
 
 Preferred constant naming:

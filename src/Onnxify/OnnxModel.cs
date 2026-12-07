@@ -374,7 +374,11 @@ public class OnnxModel
                 continue;
             }
 
-            if (opsetImport.Version >= minimumCurrentStructureSinceVersion)
+            if (schemaRepository.IsNodeStructureCompatible(
+                node.Domain,
+                node.OpType,
+                opsetImport.Version,
+                node.Attributes.Select(static attribute => attribute.Name)))
             {
                 continue;
             }

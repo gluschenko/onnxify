@@ -207,10 +207,11 @@ public class OnnxNode : IOnnxGraphNode
 
         if (graph.TryGetImportedOpset(node.Domain, out var opsetVersion))
         {
-            var isCompatible = OnnxOperatorSchemaResolver.Instance.IsCurrentStructureCompatible(
+            var isCompatible = OnnxOperatorSchemaResolver.Instance.IsNodeStructureCompatible(
                 domain: node.Domain,
                 opType: node.OpType,
-                opset: opsetVersion
+                opset: opsetVersion,
+                attributeNames: node.Attribute.Select(static attribute => attribute.Name)
             );
 
             if (!isCompatible)
@@ -242,6 +243,7 @@ public class OnnxNode : IOnnxGraphNode
 
             if (typedNode is not null)
             {
+                typedNode.DocString = node.DocString;
                 return typedNode;
             }
         }

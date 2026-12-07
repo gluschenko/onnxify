@@ -13,4 +13,8 @@ internal static partial class OnnxGeneratedCompatibilityMetadata
     internal static partial void PopulateCurrentStructuralCompatibility(
         Dictionary<OperatorKey, int> currentStructuralCompatibility
     );
+
+    internal static partial void PopulateNodeStructureCompatibleVersions(
+        Dictionary<OperatorKey, HashSet<int>> nodeStructureCompatibleVersions
+    );
 }
