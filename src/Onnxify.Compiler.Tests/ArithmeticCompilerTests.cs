@@ -374,8 +374,8 @@ public sealed class ArithmeticCompilerTests
     [InlineData("trunc", true)]
     public void FloatingDivModesMatchOnnxAndGeneratedTorchSharp(string mode, bool tensorDivisor)
     {
-        var leftValues = new[] { -7.5f, 7.5f, -5.5f, 5.5f };
-        var rightValues = new[] { 3f, 3f, 3f, 3f };
+        var leftValues = new[] { -7.5f, 7.5f, -5.5f, 5.5f, float.NegativeInfinity, float.PositiveInfinity, float.NaN };
+        var rightValues = Enumerable.Repeat(3f, leftValues.Length).ToArray();
         var expected = leftValues.Select(value =>
         {
             var quotient = value / 3f;
@@ -395,21 +395,24 @@ public sealed class ArithmeticCompilerTests
         var tree = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithTensorInputs(source, inputDescriptors));
 
         Assert.True(tree.IsSuccess, FormatDiagnostics(tree.Diagnostics));
-        var expectedNodes = new[] { "Div", mode == "floor" ? "Floor" : "Trunc" };
-        Assert.Equal(expectedNodes, tree.Value!.Operations.OfType<CompilerOnnxStep>()
+        var expectedOperations = new[] { "Div", mode == "floor" ? "Floor" : "Trunc" };
+        Assert.Equal(expectedOperations, tree.Value!.Operations.OfType<CompilerOnnxStep>()
             .Select(static operation => operation.Descriptor.Name));
         var emitted = Compiler.GenerateOnnx(tree.Value);
         Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
+        var expectedNodes = mode == "floor"
+            ? new[] { "Div", "Floor" }
+            : ["Div", "Abs", "Floor", "Sign", "Mul"];
         Assert.Equal(expectedNodes, emitted.Value!.Graph.Nodes.Select(static node => node.OpType));
         var actual = tensorDivisor
-            ? ExecuteOnnx(emitted.Value, leftValues, [4], rightValues, [4])
+            ? ExecuteOnnx(emitted.Value, leftValues, [leftValues.Length], rightValues, [rightValues.Length])
             : ExecuteOnnxScalar(emitted.Value, leftValues);
         AssertClose(expected, actual);
 
         var generated = Compiler.GenerateSourceCode(tree.Value);
         Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
         var generatedValues = tensorDivisor
-            ? ExecuteGeneratedBroadcastModule(generated, leftValues, [4], rightValues, [4])
+            ? ExecuteGeneratedBroadcastModule(generated, leftValues, [leftValues.Length], rightValues, [rightValues.Length])
             : ExecuteGeneratedModule(generated, leftValues, null, emitted.Value);
         AssertClose(expected, generatedValues);
     }
@@ -476,10 +479,16 @@ public sealed class ArithmeticCompilerTests
         (string Name, int[] Values)[] namedInputs = tensorDivisor
             ? new (string Name, int[] Values)[] { ("left", leftValues), ("right", rightValues) }
             : [("input", leftValues)];
-        var onnxValues = ExecuteOnnxTyped<int, float>(emitted.Value!, namedInputs);
+        var onnxValues = outputType == CompilerElementType.Float32
+            ? ExecuteOnnxTyped<int, float>(emitted.Value!, namedInputs)
+            : ExecuteOnnxTyped<int, int>(emitted.Value!, namedInputs).Select(static value => (float)value).ToArray();
         AssertClose(expected, onnxValues);
-        var generatedValues = ExecuteGeneratedTyped<int, float>(
-            generated, global::TorchSharp.torch.ScalarType.Int32, namedInputs, emitted.Value);
+        var generatedValues = outputType == CompilerElementType.Float32
+            ? ExecuteGeneratedTyped<int, float>(
+                generated, global::TorchSharp.torch.ScalarType.Int32, namedInputs, emitted.Value)
+            : ExecuteGeneratedTyped<int, int>(
+                generated, global::TorchSharp.torch.ScalarType.Int32, namedInputs, emitted.Value)
+                .Select(static value => (float)value).ToArray();
         AssertClose(expected, generatedValues);
     }
 
@@ -509,14 +518,14 @@ public sealed class ArithmeticCompilerTests
         if (inputElementType == CompilerElementType.Int32)
         {
             var values = new[] { 2, 3, 4 };
-            AssertClose(expected, ExecuteOnnxTyped<int, float>(emitted.Value, ("input", values)));
-            AssertClose(expected, ExecuteGeneratedTyped<int, float>(generated, global::TorchSharp.torch.ScalarType.Int32, ("input", values), emitted.Value));
+            AssertClose(expected, ExecuteOnnxTyped<int, float>(emitted.Value, [("input", values)]));
+            AssertClose(expected, ExecuteGeneratedTyped<int, float>(generated, global::TorchSharp.torch.ScalarType.Int32, [("input", values)], emitted.Value));
         }
         else
         {
             var values = new long[] { 2, 3, 4 };
-            AssertClose(expected, ExecuteOnnxTyped<long, float>(emitted.Value, ("input", values)));
-            AssertClose(expected, ExecuteGeneratedTyped<long, float>(generated, global::TorchSharp.torch.ScalarType.Int64, ("input", values), emitted.Value));
+            AssertClose(expected, ExecuteOnnxTyped<long, float>(emitted.Value, [("input", values)]));
+            AssertClose(expected, ExecuteGeneratedTyped<long, float>(generated, global::TorchSharp.torch.ScalarType.Int64, [("input", values)], emitted.Value));
         }
     }
 
@@ -2547,8 +2556,8 @@ public sealed class ArithmeticCompilerTests
     [Fact]
     public void TruncMappingLowersToRuntimeSupportedOnnxAndDeclaresItsDirection()
     {
-        // Torch converter case: third_party/onnxscript/tests/function_libs/torch_lib/ops_test_data.py (trunc), exercised by ops_test.py::test_output_match_opinfo_.
-        // ONNX Runtime semantics: third_party/onnxruntime/onnxruntime/test/providers/cpu/math/element_wise_ops_test.cc (ModOpTest.Fmod_float_mixed_sign).
+        // Torch converter: third_party/onnxscript/onnxscript/function_libs/torch_lib/ops/core.py::aten_trunc, covered by tests/function_libs/torch_lib/ops_test_data.py (trunc).
+        // ONNX Runtime primitives: providers/cpu/math/element_wise_ops_test.cc (MathOpTest.Abs/Floor/Mul) and providers/cpu/math/sign_test.cc (MathOpTest.Sign_float).
         const string source = "public global::TorchSharp.torch.Tensor forward(global::TorchSharp.torch.Tensor input) { return input.trunc(); }";
         var tree = Compiler.CreateTreeFromTorchSharp(CompilerTestSource.WithFloat32TensorInputs(source));
         Assert.True(tree.IsSuccess, FormatDiagnostics(tree.Diagnostics));
@@ -2558,11 +2567,53 @@ public sealed class ArithmeticCompilerTests
 
         var emitted = Compiler.GenerateOnnx(tree.Value);
         Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
-        Assert.Equal(["Mod", "Sub"], emitted.Value!.Graph.Nodes.Select(static node => node.OpType));
-        var inputValues = new[] { -1.9f, 0.5f, 2.1f };
+        Assert.Equal(["Abs", "Floor", "Sign", "Mul"], emitted.Value!.Graph.Nodes.Select(static node => node.OpType));
+        var inputValues = new[] { -1.9f, 0.5f, 2.1f, float.NegativeInfinity, float.PositiveInfinity, float.NaN };
         var expectedValues = ExecuteOnnxUnary(emitted.Value, inputValues);
-        AssertClose([-1f, 0f, 2f], expectedValues);
+        AssertClose([-1f, 0f, 2f, float.NegativeInfinity, float.PositiveInfinity, float.NaN], expectedValues);
         AssertClose(expectedValues, AssertCompositeRoundTrip(emitted.Value, "Trunc", inputValues));
+    }
+
+    [Fact]
+    public void TruncImportsPreviousModSubLoweringAndReemitsCanonicalOnnx()
+    {
+        // Compatibility fixture for models emitted before Trunc used the ONNXScript Floor(Abs(x)) * Sign(x) lowering.
+        var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
+        var shape = new OnnxDimension[] { new OnnxDimension<long>(4) };
+        var input = model.Graph.AddInput("input", OnnxTensorType.Create<float>(shape));
+        var remainder = model.Graph.AddValue("remainder", OnnxTensorType.Create<float>(shape));
+        var output = model.Graph.AddOutput("output", OnnxTensorType.Create<float>(shape));
+        var one = model.Graph.AddTensor("one", [], [1f]);
+        model.Graph.AddNode(new Onnxify.Mod("truncate_mod", new Onnxify.ModInputOutputOptions
+        {
+            A = input,
+            B = one,
+            Fmod = 1,
+            C = new OnnxEdge(remainder.Name),
+        }));
+        model.Graph.AddNode(new Onnxify.Sub("truncate_sub", new Onnxify.SubInputOutputOptions
+        {
+            A = new OnnxEdge(input.Name),
+            B = new OnnxEdge(remainder.Name),
+            C = new OnnxEdge(output.Name),
+        }));
+
+        var inputValues = new[] { -1.9f, 0.5f, 2.1f, -2.1f };
+        var expected = new[] { -1f, 0f, 2f, -2f };
+        AssertClose(expected, ExecuteOnnxUnary(model, inputValues));
+
+        var imported = Compiler.CreateTreeFromOnnx(model);
+        Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
+        Assert.Equal("Trunc", Assert.IsType<CompilerOnnxStep>(Assert.Single(imported.Value!.Operations)).Descriptor.Name);
+
+        var reemitted = Compiler.GenerateOnnx(imported.Value);
+        Assert.True(reemitted.IsSuccess, FormatDiagnostics(reemitted.Diagnostics));
+        Assert.Equal(["Abs", "Floor", "Sign", "Mul"], reemitted.Value!.Graph.Nodes.Select(static node => node.OpType));
+        AssertClose(expected, ExecuteOnnxUnary(reemitted.Value, inputValues));
+
+        var generated = Compiler.GenerateSourceCode(imported.Value);
+        Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+        AssertClose(expected, ExecuteGeneratedComposite(generated, [inputValues], model));
     }
 
     [Fact]
@@ -7650,7 +7701,7 @@ public sealed class ArithmeticCompilerTests
             model.Save(path, overwrite: true);
             using var session = new InferenceSession(path);
             using var results = session.Run(inputs.Select(input =>
-                NamedOnnxValue.CreateFromTensor(input.Name, new DenseTensor<TInput>(input.Values, [input.Values.Length]))));
+                NamedOnnxValue.CreateFromTensor(input.Name, new DenseTensor<TInput>(input.Values, [input.Values.Length]))).ToArray());
             return results.Single().AsTensor<TOutput>().ToArray();
         }
         finally
@@ -7668,6 +7719,7 @@ public sealed class ArithmeticCompilerTests
         (string Name, TInput[] Values)[] inputs,
         OnnxModel? weightsModel = null)
         where TInput : unmanaged
+        where TOutput : unmanaged
     {
         var source = generated.SourceCode();
         var compilation = CSharpCompilation.Create(
@@ -7682,10 +7734,10 @@ public sealed class ArithmeticCompilerTests
         var assembly = AssemblyLoadContext.Default.LoadFromStream(assemblyBytes);
         var moduleType = assembly.GetTypes().Single(static type => type.Name.Contains("TorchModule", StringComparison.Ordinal));
         using var module = GeneratedModuleTestHelpers.CreateModule(moduleType, generated, "typed_pointwise", weightsModel);
-        var inputTensors = inputs.Select(input => global::TorchSharp.torch.tensor(
+        var inputTensors = inputs.Select(input => CreateTorchInputTensor(
             input.Values,
             [input.Values.Length],
-            dtype: inputScalarType)).ToArray();
+            inputScalarType)).ToArray();
         try
         {
             using var output = (global::TorchSharp.torch.Tensor)moduleType.GetMethod("forward")!.Invoke(module, inputTensors.Cast<object>().ToArray())!;
@@ -7698,6 +7750,27 @@ public sealed class ArithmeticCompilerTests
                 input.Dispose();
             }
         }
+    }
+
+    private static global::TorchSharp.torch.Tensor CreateTorchInputTensor<TInput>(
+        TInput[] values,
+        long[] shape,
+        global::TorchSharp.torch.ScalarType scalarType
+    ) where TInput : unmanaged
+    {
+        if (typeof(TInput) == typeof(int) && scalarType == global::TorchSharp.torch.ScalarType.Int32)
+        {
+            return global::TorchSharp.torch.tensor((int[])(object)values, shape, dtype: scalarType);
+        }
+
+        if (typeof(TInput) == typeof(long) && scalarType == global::TorchSharp.torch.ScalarType.Int64)
+        {
+            return global::TorchSharp.torch.tensor((long[])(object)values, shape, dtype: scalarType);
+        }
+
+        throw new NotSupportedException(
+            $"Typed compiler test input '{typeof(TInput).Name}' with TorchSharp dtype '{scalarType}' is unsupported."
+        );
     }
 
     private static void AssertClose(float[] expected, float[] actual)

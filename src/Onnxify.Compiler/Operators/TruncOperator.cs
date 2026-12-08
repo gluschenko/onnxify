@@ -34,6 +34,29 @@ internal sealed class TruncOperator : CompilerOperator
     {
         operation = null;
         consumedNodeCount = 0;
+
+        // ONNXScript's aten_trunc lowering is Floor(Abs(x)) * Sign(x).
+        // The following Mod/Sub pattern is retained for models emitted by older Onnxify versions.
+        if (context.TryGetNode<Onnxify.Abs>(0, out var absolute)
+            && context.TryGetNode<Onnxify.Floor>(1, out var floor)
+            && context.TryGetNode<Onnxify.Sign>(2, out var sign)
+            && context.TryGetNode<Onnxify.Mul>(3, out var multiply)
+            && absolute is not null
+            && floor is not null
+            && sign is not null
+            && multiply is not null
+            && string.Equals(floor.X.Name, absolute.Y.Name, StringComparison.Ordinal)
+            && string.Equals(sign.Input.Name, absolute.X.Name, StringComparison.Ordinal)
+            && string.Equals(multiply.A.Name, floor.Y.Name, StringComparison.Ordinal)
+            && string.Equals(multiply.B.Name, sign.Output.Name, StringComparison.Ordinal)
+            && !IsFractionPattern(context, absolute, multiply)
+            && context.CanCollapse(4))
+        {
+            operation = context.CreateCompositeStep(this, [absolute.X.Name], multiply.C.Name, 4);
+            consumedNodeCount = 4;
+            return true;
+        }
+
         if (!context.TryGetNode<Onnxify.Mod>(0, out var modulo)
             || !context.TryGetNode<Onnxify.Sub>(1, out var subtract)
             || modulo is null
@@ -50,6 +73,18 @@ internal sealed class TruncOperator : CompilerOperator
         operation = context.CreateCompositeStep(this, [modulo.A.Name], subtract.C.Name, 2);
         consumedNodeCount = 2;
         return true;
+    }
+
+    private static bool IsFractionPattern(
+        CompilerOnnxSubgraphScanContext context,
+        Onnxify.Abs absolute,
+        Onnxify.Mul multiply)
+    {
+        return context.TryGetNode<Onnxify.Sub>(4, out var subtract)
+            && subtract is not null
+            && string.Equals(subtract.A.Name, absolute.X.Name, StringComparison.Ordinal)
+            && string.Equals(subtract.B.Name, multiply.C.Name, StringComparison.Ordinal)
+            && context.CanCollapse(5);
     }
 
     public override CompilerOnnxStep CreateNode(
@@ -114,34 +149,28 @@ internal sealed class TruncOperator : CompilerOperator
             OnnxTensor tensor => tensor.DataType,
             _ => typeof(float),
         };
-        var one = inputType == typeof(double)
-            ? (IOnnxGraphEdge)graph.AddTensor($"{operation.Name}__one", [], [1d])
-            : inputType == typeof(float)
-                ? graph.AddTensor($"{operation.Name}__one", [], [1f])
-                : throw new CompilerConversionException(
-                    CompilerDiagnosticCodes.Unsupported,
-                    $"TorchSharp truncation supports Float32 and Float64 inputs, not '{inputType.Name}'.");
+        if (inputType != typeof(double) && inputType != typeof(float))
+        {
+            throw new CompilerConversionException(
+                CompilerDiagnosticCodes.Unsupported,
+                $"TorchSharp truncation supports Float32 and Float64 inputs, not '{inputType.Name}'.");
+        }
 
-        var remainderName = $"{operation.Name}__remainder";
-        graph.AddNode(
-            new Onnxify.Mod(
-                $"{operation.Name}__mod",
-                new Onnxify.ModInputOutputOptions
-                {
-                    A = inputEdge,
-                    B = one,
-                    Fmod = 1,
-                    C = new OnnxEdge(remainderName),
-                }));
-        graph.AddNode(
-            new Onnxify.Sub(
-                operation.Name,
-                new Onnxify.SubInputOutputOptions
-                {
-                    A = inputEdge,
-                    B = new OnnxEdge(remainderName),
-                    C = new OnnxEdge(outputName),
-                }));
+        var absolute = new OnnxEdge($"{operation.Name}__absolute");
+        var floor = new OnnxEdge($"{operation.Name}__floor");
+        var sign = new OnnxEdge($"{operation.Name}__sign");
+        graph.AddNode(new Onnxify.Abs(
+            $"{operation.Name}__abs",
+            new Onnxify.AbsInputOutputOptions { X = inputEdge, Y = absolute }));
+        graph.AddNode(new Onnxify.Floor(
+            $"{operation.Name}__floor_node",
+            new Onnxify.FloorInputOutputOptions { X = absolute, Y = floor }));
+        graph.AddNode(new Onnxify.Sign(
+            $"{operation.Name}__sign_node",
+            new Onnxify.SignInputOutputOptions { Input = inputEdge, Output = sign }));
+        graph.AddNode(new Onnxify.Mul(
+            operation.Name,
+            new Onnxify.MulInputOutputOptions { A = floor, B = sign, C = new OnnxEdge(outputName) }));
     }
 }
 

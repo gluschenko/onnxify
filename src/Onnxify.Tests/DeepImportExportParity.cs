@@ -155,7 +155,7 @@ internal static class DeepImportExportParity
         }
     }
 
-    private static ImportedTorchModule CompileAndLoadTorchModule(
+    internal static ImportedTorchModule CompileAndLoadTorchModule(
         string tempRoot,
         string modelPath,
         OnnxModel model
@@ -377,7 +377,7 @@ internal static class DeepImportExportParity
         return result;
     }
 
-    private static void DeleteTempRoot(string tempRoot)
+    internal static void DeleteTempRoot(string tempRoot)
     {
         for (var attempt = 0; attempt < 5; attempt++)
         {
@@ -401,7 +401,7 @@ internal static class DeepImportExportParity
         }
     }
 
-    private sealed class ImportedTorchModule(
+    internal sealed class ImportedTorchModule(
         TorchModule module,
         AssemblyLoadContext loadContext
     ) : IDisposable
