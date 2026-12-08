@@ -12,19 +12,21 @@ internal static class GeneratedModuleTestHelpers
         OnnxModel? weightsModel = null
     )
     {
-        var constructor = moduleType.GetConstructors().Single();
-        var parameters = constructor.GetParameters();
-        if (parameters.Length == 1)
+        var generatedFiles = generated.Value
+            ?? throw new InvalidOperationException("Generated module artifacts are missing.");
+        var nameConstructor = moduleType.GetConstructor([typeof(string)]);
+        var weightsPathConstructor = moduleType.GetConstructor([typeof(string), typeof(string)]);
+        if (weightsPathConstructor is null)
         {
-            return (IDisposable)Activator.CreateInstance(moduleType, name)!;
+            if (nameConstructor is null)
+            {
+                throw new InvalidOperationException($"Generated module '{moduleType.FullName}' has no supported constructor.");
+            }
+
+            return CreateInstance(nameConstructor, name);
         }
 
-        if (parameters.Length != 2 || parameters[0].ParameterType != typeof(string) || parameters[1].ParameterType != typeof(string))
-        {
-            throw new InvalidOperationException($"Unexpected generated module constructor: {constructor}.");
-        }
-
-        var artifact = generated.Value!.OfType<BinaryFile>().SingleOrDefault();
+        var artifact = generatedFiles.OfType<BinaryFile>().SingleOrDefault();
         if (artifact is null && weightsModel is null)
         {
             throw new InvalidOperationException("Generated module requires external weights; supply the source ONNX model or a generated binary artifact.");
@@ -39,13 +41,24 @@ internal static class GeneratedModuleTestHelpers
             }
             else
             {
-                weightsModel!.Save(path, overwrite: true);
+                var model = weightsModel
+                    ?? throw new InvalidOperationException("The source ONNX model is required when no binary weight artifact is available.");
+                model.Save(path, overwrite: true);
             }
-            return (IDisposable)Activator.CreateInstance(moduleType, path, name)!;
+            return CreateInstance(weightsPathConstructor, path, name);
         }
         finally
         {
             File.Delete(path);
         }
+    }
+
+    private static IDisposable CreateInstance(
+        System.Reflection.ConstructorInfo constructor,
+        params object[] arguments
+    )
+    {
+        return constructor.Invoke(arguments) as IDisposable
+            ?? throw new InvalidOperationException($"Could not create an IDisposable module using constructor '{constructor}'.");
     }
 }

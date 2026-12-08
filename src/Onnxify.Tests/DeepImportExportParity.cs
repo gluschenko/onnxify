@@ -1,8 +1,5 @@
 extern alias ModelGen;
 
-using System.Reflection;
-using System.Runtime.Loader;
-using System.Runtime.CompilerServices;
 using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -10,9 +7,9 @@ using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Text;
 using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.OnnxRuntime.Tensors;
+using Onnxify.Compiler;
 using Onnxify.TorchSharp;
 using OnnxModelGenerator = ModelGen::Onnxify.ModelGenerator.OnnxModelGenerator;
-using TorchModule = TorchSharp.torch.nn.Module;
 
 namespace Onnxify.Tests;
 
@@ -34,7 +31,7 @@ internal static class DeepImportExportParity
             model.Save(modelPath, overwrite: true);
 
             using var imported = CompileAndLoadTorchModule(tempRoot, modelPath, model);
-            var roundTrippedModel = imported.Module.ExportOnnxModel(
+            var roundTrippedModel = imported.ExportOnnxModel(
                 inputs: CreateTensorMetadata(model.Graph.Inputs, "input"),
                 outputs: CreateTensorMetadata(model.Graph.Outputs, "output"),
                 options: new OnnxModelCreationOptions
@@ -106,13 +103,13 @@ internal static class DeepImportExportParity
                 graphOptimizationLevel
             );
             using var imported = CompileAndLoadTorchModule(tempRoot, modelPath, model);
-            using var eagerOutput = RunTorchModule(imported.Module, inputTensor);
+            using var eagerOutput = RunTorchModule(imported, inputTensor);
             var eagerTensor = new DenseTensor<float>(
                 eagerOutput.data<float>().ToArray(),
                 eagerOutput.shape.Select(static dimension => checked((int)dimension)).ToArray()
             );
             var eagerMse = MeanSquaredError(originalOutput, eagerTensor);
-            var roundTrippedModel = imported.Module.ExportOnnxModel(
+            var roundTrippedModel = imported.ExportOnnxModel(
                 inputs: new Dictionary<string, OnnxTensorType>(StringComparer.Ordinal)
                 {
                     [inputs[0].Name] = OnnxTensorType.Create<float>(ToOnnxShape(inputTensor.Dimensions)),
@@ -155,7 +152,7 @@ internal static class DeepImportExportParity
         }
     }
 
-    internal static ImportedTorchModule CompileAndLoadTorchModule(
+    internal static global::Onnxify.TorchSharp.CompiledTorchModule CompileAndLoadTorchModule(
         string tempRoot,
         string modelPath,
         OnnxModel model
@@ -181,45 +178,24 @@ internal static class DeepImportExportParity
         driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var updatedCompilation, out var generatorDiagnostics);
 
         Assert.DoesNotContain(generatorDiagnostics, static x => x.Severity == DiagnosticSeverity.Error);
-        Assert.DoesNotContain(updatedCompilation.GetDiagnostics(), static x => x.Severity == DiagnosticSeverity.Error);
-
-        var assemblyName = $"GeneratedTorchModule{Guid.NewGuid():N}";
-        updatedCompilation = updatedCompilation.WithAssemblyName(assemblyName);
-        var assemblyPath = Path.Combine(tempRoot, $"{assemblyName}.dll");
-        var emitResult = updatedCompilation.Emit(assemblyPath);
+        var sourceArtifacts = updatedCompilation.SyntaxTrees
+            .Where(tree => !compilation.SyntaxTrees.Contains(tree))
+            .Select(tree => (IFile)new SourceCodeFile(
+                Path.GetFileName(tree.FilePath).Length == 0 ? "GeneratedTorchModule.cs" : Path.GetFileName(tree.FilePath),
+                tree.ToString()))
+            .ToArray();
+        var compiled = global::Onnxify.TorchSharp.TorchSharpModuleCompiler.Compile(
+            sourceArtifacts,
+            model,
+            new global::Onnxify.TorchSharp.TorchSharpModuleCompilationOptions
+            {
+                InputNames = model.Graph.Inputs.Select(static value => value.Name).ToArray(),
+                OutputNames = model.Graph.Outputs.Select(static value => value.Name).ToArray(),
+            });
         Assert.True(
-            emitResult.Success,
-            string.Join(Environment.NewLine, emitResult.Diagnostics)
-        );
-
-        var loadContext = new AssemblyLoadContext(assemblyName, isCollectible: true);
-        loadContext.Resolving += ResolveFromCurrentAppDomain;
-        var assembly = loadContext.LoadFromAssemblyPath(assemblyPath);
-        var moduleType = assembly.GetTypes()
-            .Single(type =>
-                type.IsPublic
-                && type.Name.EndsWith("TorchModule", StringComparison.Ordinal)
-                && typeof(TorchModule).IsAssignableFrom(type)
-            );
-
-        var module = (TorchModule)Activator.CreateInstance(moduleType)!;
-        moduleType.GetMethod("LoadWeightsFromOnnx", [typeof(OnnxModel)])!
-            .Invoke(module, [model]);
-        module.eval();
-
-        return new ImportedTorchModule(module, loadContext);
-    }
-
-    private static Assembly? ResolveFromCurrentAppDomain(
-        AssemblyLoadContext loadContext,
-        AssemblyName assemblyName
-    )
-    {
-        return AppDomain.CurrentDomain
-            .GetAssemblies()
-            .FirstOrDefault(assembly =>
-                string.Equals(assembly.GetName().Name, assemblyName.Name, StringComparison.Ordinal)
-            );
+            compiled.IsSuccess,
+            string.Join(Environment.NewLine, compiled.Diagnostics.Select(static diagnostic => diagnostic.Message)));
+        return Assert.IsType<global::Onnxify.TorchSharp.CompiledTorchModule>(compiled.Value);
     }
 
     private static GeneratorDriver CreateDriver(
@@ -296,7 +272,7 @@ internal static class DeepImportExportParity
     }
 
     private static global::TorchSharp.torch.Tensor RunTorchModule(
-        TorchModule module,
+        global::Onnxify.TorchSharp.CompiledTorchModule module,
         DenseTensor<float> input
     )
     {
@@ -305,26 +281,12 @@ internal static class DeepImportExportParity
             input.Dimensions.ToArray().Select(static dimension => (long)dimension).ToArray(),
             dtype: global::TorchSharp.torch.ScalarType.Float32
         );
-        using var output = GetTorchOutputs(module, [tensor]).Single();
-        return output.detach().cpu();
-    }
-
-    private static global::TorchSharp.torch.Tensor[] GetTorchOutputs(
-        TorchModule module,
-        object?[] inputs
-    )
-    {
-        var output = module.GetType().GetMethod("forward")!.Invoke(module, inputs);
-        return output switch
+        var outputs = module.Forward(new Dictionary<string, global::TorchSharp.torch.Tensor>
         {
-            global::TorchSharp.torch.Tensor tensor => [tensor],
-            ITuple tuple => Enumerable.Range(0, tuple.Length)
-                .Select(index => Assert.IsType<global::TorchSharp.torch.Tensor>(tuple[index]))
-                .ToArray(),
-            _ => throw new NotSupportedException(
-                $"Generated TorchModule returned unsupported output type '{output?.GetType().FullName ?? "<null>"}'."
-            ),
-        };
+            [module.InputNames.Single()] = tensor,
+        });
+        using var output = outputs[module.OutputNames.Single()];
+        return output.detach().cpu();
     }
 
     private static float MeanSquaredError(DenseTensor<float> expected, DenseTensor<float> actual)
@@ -398,20 +360,6 @@ internal static class DeepImportExportParity
                 GC.WaitForPendingFinalizers();
                 Thread.Sleep(50);
             }
-        }
-    }
-
-    internal sealed class ImportedTorchModule(
-        TorchModule module,
-        AssemblyLoadContext loadContext
-    ) : IDisposable
-    {
-        public TorchModule Module { get; } = module;
-
-        public void Dispose()
-        {
-            Module.Dispose();
-            loadContext.Unload();
         }
     }
 

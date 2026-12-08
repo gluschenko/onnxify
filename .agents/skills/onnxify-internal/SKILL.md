@@ -112,113 +112,181 @@ For OXY-019 and subtasks OXY-020—OXY-027, read the relevant dedicated pages be
 - When changing package metadata conventions, update `src/Directory.Build.props` and `.docs` together so packaging behavior and repository docs do not drift apart.
 - If a `.docs` subfolder becomes obsolete after a metadata-layout change, remove it or document why it still exists.
 
-## Code Style
+## Code Style and Smells
 
-- These C# formatting rules apply to all code in the repository, regardless of package or domain.
-- Prefer explicit multi-line wrapping for long or intentionally expanded method and constructor declarations and invocations.
-- Keep short calls with up to three arguments on one line when they fit, including constructor initializers such as `: base(name)`.
-- For method and constructor invocations with more than three arguments, name every argument and put each argument on its own line. Put the trailing closing parenthesis on its own line, followed by the call's semicolon or enclosing delimiter.
-- For method and constructor declarations with more than three parameters, put each parameter on its own line and put the closing parenthesis on its own line.
-- When a multi-line invocation is a tuple element, prefer keeping the tuple opener with its first element and put both closing parentheses together after the invocation arguments, as `)),`. If the tuple itself is formatted vertically, put the invocation and tuple closes on separate lines. Keep simple single-line invocations together with their tuple close, for example `("status", GetStatus()),`.
-- Name constants in C++-style uppercase snake case rather than PascalCase.
-- Assign an explicit numeric value to every enum member, including the first member; never rely on implicit enum numbering. Use `0` for `Unknown`, `None`, `Undefined`, or another intentional default/sentinel value; start at `1` when zero is not a valid member. Keep existing wire/public values stable unless a deliberate contract change is required, and use explicit powers of two for `[Flags]` enums.
+These C# conventions apply across the repository, including graph authoring, compiler code, generators, tests, and TorchSharp examples. Treat the smell checks as review heuristics for touched code; fix nearby, low-risk issues without turning an unrelated task into a broad cleanup.
 
-Preferred declaration style:
+- Keep calls with up to three short arguments on one line when they fit. For a multiline call, put each argument on its own line and put the closing parenthesis on its own line. Start a multiline lambda on its own line inside the invocation; apply this to LINQ calls such as `Select`, `Where`, and `ToDictionary` as well.
+- For calls with more than three arguments, name every argument and put each on its own line. Apply the same layout to constructor calls and declarations with more than three parameters.
+- In a multiline tuple element, prefer keeping the tuple opener with its first element and put both closing parentheses together after the invocation, as `)),`. If the tuple itself is vertical, put the invocation and tuple closes on separate lines. Keep short tuple elements such as `("status", GetStatus()),` together.
+- Put a trailing comma after the final member of a multiline object initializer. Do not add trailing commas after method arguments.
+- Never use the C# null-forgiving operator in source code or generated C# examples. Establish non-null state with checks, pattern matching, early returns, or a meaningful exception.
+- In a multi-stage method, assign a non-trivial final value to `result` before returning it. Keep simple methods and guard-clause returns direct; do not introduce a temporary variable solely to rename a trivial expression.
+- Separate validation, ONNX parsing, graph rewriting, weight loading, and code emission into readable stages. Extract a helper when a stage has an independent purpose; avoid both one long method and helpers that only rename a single expression.
+- Avoid opaque callback contracts. Prefer an existing domain-specific delegate or introduce a named delegate when a callback has multiple parameters or non-obvious semantics. Keep a simple `Action<CompilerDiagnostic>` when its meaning is clear.
+- Use LINQ method syntax for straightforward transformations of one graph or tensor collection. Query syntax is useful for joins or multiple related sources; do not impose EF-specific query conventions on this repository. Name intermediate collections when a dense chain obscures graph ownership, ONNX value names, or tensor transformations.
+- Name constants in C++-style uppercase snake case. Assign explicit numeric values to enum members: use `0` for sentinel members such as `Unknown` or `None`, otherwise start at `1`; preserve existing public or serialized values and use explicit powers of two for `[Flags]` enums.
+- Keep braces around multiline conditional and loop bodies. Separate logical stages with blank lines so validation, loading, conversion, and persistence are easy to distinguish.
+- Do not add generic divide-by-zero guards to ONNX operator lowering: preserve operator semantics. Validate a zero divisor only where the public API contract requires rejecting it, such as a configuration value or shape calculation.
+- Do not hide failed imports or unsupported operators behind empty graphs, default tensors, or silent coercions. Return compiler diagnostics or throw the documented unsupported-operation exception.
+- Do not inline learned model weights into compiler-generated source. Keep them in ONNX or Safetensors storage. `Onnxify.ProjectGenerator` intentionally embeds tensors with fewer than 20 elements and writes larger tensors to binary assets; preserve that policy unless the task changes it.
+- Do not construct raw `OnnxNode` instances for standard operators when a typed generated node can preserve the imported opset's exact form. See [Typed ONNX Nodes By Default](#typed-onnx-nodes-by-default) for compatibility and escape-hatch rules.
+- Before adding another helper or abstraction, check whether an existing layer owns the behavior: `OnnxModel` owns model I/O, `OnnxGraph` owns graph mutation, `Onnxify.Compiler` owns import/lowering/emission, and `Onnxify.ProjectGenerator` owns reconstruction-project generation.
+
+### Method declaration and result flow
+
+For a multi-stage method, keep the import result explicit, stop on diagnostics before using its value, and assign the final non-trivial result before returning it:
 
 ```csharp
-public Report CreateReport(
-    string title,
-    IReadOnlyList<ReportSection> sections,
-    ReportFormat format,
-    DateTimeOffset generatedAt
+public static CompilerResult<OnnxModel> RebuildModel(
+    OnnxModel sourceModel,
+    string document,
+    OnnxModelCreationOptions? generationOptions = null
 )
 {
-    return new Report(
-        title: title,
-        sections: sections,
-        format: format,
-        generatedAt: generatedAt
+    var importResult = Compiler.CreateTreeFromOnnx(
+        model: sourceModel,
+        document: document
     );
+
+    if (!importResult.IsSuccess || importResult.Value is null)
+    {
+        return CompilerResult<OnnxModel>.Failure(importResult.Diagnostics);
+    }
+
+    var result = Compiler.GenerateOnnx(
+        tree: importResult.Value,
+        options: generationOptions
+    );
+
+    return result;
 }
 ```
 
-Preferred method invocation style:
+### Invocation, constructors, and nested calls
+
+Use named arguments for long calls, group options in an object initializer, and keep a typed operator's graph wiring visible:
+
+Constructor declarations follow the same multiline parameter layout. For example, `CompilerDiagnostic` has more than three parameters:
 
 ```csharp
-var report = CreateReport(
-    title: "Daily summary",
-    sections: BuildSections(
-        source: source,
-        includeArchived: false
-    ),
-    format: ReportFormat.Markdown,
-    generatedAt: clock.GetUtcNow()
-);
-```
-
-Constructor declarations and invocations follow the same rule:
-
-```csharp
-public Report(
-    string name,
-    string title,
-    IReadOnlyList<ReportSection> sections,
-    ReportFormat format,
-    DateTimeOffset generatedAt
-) : base(name)
+public CompilerDiagnostic(
+    string code,
+    string message,
+    CompilerDiagnosticStage stage,
+    CompilerDiagnosticSeverity severity,
+    CompilerSourceSpan? span = null,
+    CompilerDiagnosticContext? context = null
+)
 {
-    // Assign the report properties.
+    if (string.IsNullOrWhiteSpace(code))
+    {
+        throw new ArgumentException("Diagnostic code cannot be empty.", nameof(code));
+    }
+
+    if (string.IsNullOrWhiteSpace(message))
+    {
+        throw new ArgumentException("Diagnostic message cannot be empty.", nameof(message));
+    }
+
+    Code = code;
+    Message = message;
+    Stage = stage;
+    Severity = severity;
+    Span = span;
+    Context = context;
 }
 
-var report = new Report(
-    name: "daily-summary",
-    title: "Daily summary",
-    sections: BuildSections(source),
-    format: ReportFormat.Markdown,
-    generatedAt: clock.GetUtcNow()
+var diagnostic = new CompilerDiagnostic(
+    code: "ONNXCOMP001",
+    message: "Operator mapping is unsupported.",
+    stage: CompilerDiagnosticStage.Emit,
+    severity: CompilerDiagnosticSeverity.Error
 );
 ```
 
-For a multi-line call inside a tuple, prefer this layout:
-
 ```csharp
-var sections = new[]
+var generationOptions = new CompilerCSharpGenerationOptions
 {
-    ("overview", CreateSection(
-        title: "Overview",
-        items: FilterItems(report.Items)
-    )),
-    ("status", GetStatus())
+    Namespace = "Sample.Generated",
+    ClassName = "ImageClassifier",
+    WeightStorage = CompilerWeightStorageKind.Onnx,
 };
+
+var generated = Compiler.GenerateSourceCode(
+    tree: tree,
+    options: generationOptions
+);
+
+var add = new Add(
+    "sum",
+    new AddInputOutputOptions
+    {
+        A = left,
+        B = right,
+        C = output,
+    }
+);
+
+model.Graph.AddNode(add);
 ```
 
-If the tuple itself needs vertical layout, use this form:
+Nested calls use the same layout. This example keeps file loading options explicit:
 
 ```csharp
-var section = (
-    "overview",
-    CreateSection(
-        title: "Overview",
-        items: FilterItems(report.Items)
+var model = OnnxModel.FromFile(
+    Path.Combine(
+        modelDirectory,
+        modelFileName
+    ),
+    options: new OnnxModelBaseOptions
+    {
+        NodeTypeResolutionStrategy = NodeTypeResolutionStrategy.PreserveUntyped,
+    }
+);
+```
+
+### Tuples and LINQ over ONNX graphs
+
+Keep a multiline call inside a tuple element together at the closing boundary, or format the tuple itself vertically when that is easier to scan:
+
+```csharp
+var graphSummaries = new[]
+{
+    ("inputs", string.Join(
+        ", ",
+        model.Graph.Inputs.Select(static input => input.Name)
+    )),
+    ("initializers", string.Join(
+        ", ",
+        model.Graph.Initializers.Select(static initializer => initializer.Name)
+    )),
+};
+
+var initializerSummary = (
+    "initializers",
+    string.Join(
+        ", ",
+        model.Graph.Initializers.Select(static initializer => initializer.Name)
     )
 );
+
+var initializerNames = model.Graph.Initializers
+    .Where(
+        initializer => initializer.Name.StartsWith(
+            prefix,
+            StringComparison.Ordinal
+        )
+    )
+    .Select(
+        initializer => initializer.Name
+    )
+    .ToArray();
 ```
 
-Apply the same closing-parenthesis layout to other nested method calls:
+### TorchSharp module code
 
-```csharp
-var path = ResolvePath(
-    root: configuration.RootPath,
-    fileName: GetReportFileName(
-        date: clock.GetUtcNow(),
-        format: ReportFormat.Markdown
-    ),
-    createDirectory: true,
-    overwrite: false
-);
-```
-
-The same general C# rules apply to TorchSharp model code:
+The same general C# rules apply to TorchSharp architectures; retain realistic module names and name every parameter in a long constructor call:
 
 ```csharp
 _features = Sequential(
@@ -247,36 +315,13 @@ _features = Sequential(
 );
 ```
 
-Avoid this style when using vertical argument layout:
-
-```csharp
-public Report CreateReport(
-    string title,
-    IReadOnlyList<ReportSection> sections,
-    ReportFormat format,
-    DateTimeOffset generatedAt)
-{
-    return new Report(title, sections, format, generatedAt);
-}
-
-var report = CreateReport(
-    "Daily summary",
-    sections,
-    ReportFormat.Markdown,
-    clock.GetUtcNow());
-```
-
-Preferred constant naming:
+Use the repository's uppercase constant form for tensor policies:
 
 ```csharp
 private const long INLINE_TENSOR_ELEMENT_THRESHOLD = 20L;
 ```
 
-Avoid this constant naming style:
-
-```csharp
-private const long InlineTensorElementThreshold = 20L;
-```
+Avoid PascalCase constants such as `InlineTensorElementThreshold` and implicit enum numbering.
 
 ## Common Task Mapping
 

@@ -100,7 +100,12 @@ var metadata = SafeTensors.ReadMetadata(buffer).Metadata;
 
 foreach (var name in metadata.OffsetKeys())
 {
-    var info = metadata.Info(name)!;
+    var info = metadata.Info(name);
+    if (info is null)
+    {
+        throw new InvalidDataException($"Tensor metadata for '{name}' is missing.");
+    }
+
     Console.WriteLine($"{name}: {info.DataType} [{string.Join(", ", info.Shape)}]");
 }
 

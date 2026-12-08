@@ -10,7 +10,7 @@
     <Copyright>© 2026 Alexander Gluschenko</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageTags>onnx;torchsharp;pytorch;dotnet;machine-learning;ai;model-export;onnx-export;graph-builder;deep-learning;neural-network;safetensors;model-conversion;torch;inference</PackageTags>
-    <Description>TorchSharp-to-ONNX export layer for translating TorchSharp modules and model structure into explicit Onnxify graph operations.</Description>
+    <Description>TorchSharp module compilation, inference, training support, ONNX export, and safetensors integration for Onnxify.</Description>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(Configuration)'=='Release'">

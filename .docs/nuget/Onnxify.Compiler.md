@@ -32,16 +32,23 @@ The ONNX frontend and backend are available through `Compiler.CreateTreeFromOnnx
 
 ```csharp
 var imported = Compiler.CreateTreeFromOnnx("model.onnx");
-if (!imported.IsSuccess)
+if (!imported.IsSuccess || imported.Value is null)
 {
     foreach (var diagnostic in imported.Diagnostics)
     {
         Console.WriteLine($"{diagnostic.Code}: {diagnostic.Message}");
     }
+
+    throw new InvalidOperationException("ONNX import did not produce a computation tree.");
 }
 
-var emitted = Compiler.GenerateOnnx(imported.Value!);
-emitted.Value!.Save("roundtripped.onnx", overwrite: true);
+var emitted = Compiler.GenerateOnnx(imported.Value);
+if (!emitted.IsSuccess || emitted.Value is null)
+{
+    throw new InvalidOperationException("ONNX generation did not produce a model.");
+}
+
+emitted.Value.Save("roundtripped.onnx", overwrite: true);
 ```
 
 Unknown operators can be preserved as generic ONNX operations with an `Unsupported` warning. The compiler currently maps activations, selected pointwise operators, `MatMul`, and `Gemm`; remaining operator families are tracked in the roadmap. The non-standard `Trunc` form has no generated ONNX schema class and therefore uses a generic node payload.
@@ -76,10 +83,15 @@ CSharpTorchSharpSource source = module.CreateCompilerSource();
 CompilerResult<CompilerComputationTree> tree =
     Compiler.CreateTreeFromTorchSharp(source);
 
-if (tree.IsSuccess)
+if (tree.IsSuccess && tree.Value is not null)
 {
-    CompilerResult<IFile[]> generated = Compiler.GenerateCSharp(tree.Value!);
-    foreach (var file in generated.Value!)
+    CompilerResult<IFile[]> generated = Compiler.GenerateCSharp(tree.Value);
+    if (!generated.IsSuccess || generated.Value is null)
+    {
+        throw new InvalidOperationException("C# generation did not produce file artifacts.");
+    }
+
+    foreach (var file in generated.Value)
     {
         if (file is SourceCodeFile source)
         {
@@ -90,6 +102,10 @@ if (tree.IsSuccess)
             File.WriteAllBytes(binary.Name, binary.Data.ToArray());
         }
     }
+}
+else
+{
+    throw new InvalidOperationException("TorchSharp import did not produce a computation tree.");
 }
 ```
 

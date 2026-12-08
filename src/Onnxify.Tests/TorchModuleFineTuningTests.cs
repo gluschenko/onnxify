@@ -64,30 +64,38 @@ public sealed class TorchModuleFineTuningTests
 
             using var torchInput = torch.tensor(inputValues, inputShape, dtype: ScalarType.Float32);
             using var targets = torch.tensor(new long[] { 0L }, dtype: ScalarType.Int64);
-            var forward = imported.Module.GetType().GetMethod("forward")!;
-            imported.Module.eval();
-            using var initialOutput = (TorchTensor)forward.Invoke(imported.Module, [torchInput])!;
+            imported.Eval();
+            using var initialOutput = imported.Forward(new Dictionary<string, TorchTensor>
+            {
+                [inputValue.Name] = torchInput,
+            })[outputValue.Name];
             using var initialDetached = initialOutput.detach();
             using var initialCpu = initialDetached.cpu();
             var initialValues = initialCpu.data<float>().ToArray();
 
-            imported.Module.train();
+            imported.Train();
             using (var optimizer = torch.optim.AdamW(
-                imported.Module.parameters(),
+                imported.Parameters(),
                 lr: 0.0001,
                 weight_decay: 0.01
             ))
             {
                 optimizer.zero_grad();
-                using var prediction = (TorchTensor)forward.Invoke(imported.Module, [torchInput])!;
+                using var prediction = imported.Forward(new Dictionary<string, TorchTensor>
+                {
+                    [inputValue.Name] = torchInput,
+                })[outputValue.Name];
                 using var loss = torch.nn.functional.cross_entropy(prediction, targets);
                 Assert.True(float.IsFinite(loss.item<float>()), "MobileNet training loss must be finite.");
                 loss.backward();
                 optimizer.step();
             }
 
-            imported.Module.eval();
-            using var trainedOutput = (TorchTensor)forward.Invoke(imported.Module, [torchInput])!;
+            imported.Eval();
+            using var trainedOutput = imported.Forward(new Dictionary<string, TorchTensor>
+            {
+                [inputValue.Name] = torchInput,
+            })[outputValue.Name];
             using var trainedDetached = trainedOutput.detach();
             using var trainedCpu = trainedDetached.cpu();
             var trainedValues = trainedCpu.data<float>().ToArray();
@@ -101,7 +109,7 @@ public sealed class TorchModuleFineTuningTests
                 return;
             }
 
-            var trainedModel = imported.Module.ExportOnnxModel(
+            var trainedModel = imported.ExportOnnxModel(
                 inputs: new Dictionary<string, OnnxTensorType>(StringComparer.Ordinal)
                 {
                     [inputValue.Name] = OnnxTensorType.Create<float>(inputShape.Select(static x => (OnnxDimension)x)),
@@ -186,6 +194,8 @@ public sealed class TorchModuleFineTuningTests
         long[] targetShape
     )
     {
+        var inputValue = sourceModel.Graph.Inputs.Single();
+        var outputValue = sourceModel.Graph.Outputs.Single();
         var tempRoot = Path.Combine(Path.GetTempPath(), "TorchModuleFineTuning", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempRoot);
 
@@ -203,17 +213,19 @@ public sealed class TorchModuleFineTuningTests
             using var input = torch.tensor(inputValues, inputShape, dtype: ScalarType.Float32);
             using var targets = torch.tensor(targetValues, targetShape, dtype: ScalarType.Float32);
 
-            var forward = imported.Module.GetType().GetMethod("forward")!;
-            using var initialOutput = (TorchTensor)forward.Invoke(imported.Module, [input])!;
+            using var initialOutput = imported.Forward(new Dictionary<string, TorchTensor>
+            {
+                [inputValue.Name] = input,
+            })[outputValue.Name];
             using var initialDetached = initialOutput.detach();
             using var initialCpu = initialDetached.cpu();
             var initialValues = initialCpu.data<float>().ToArray();
             using var initialLoss = torch.nn.functional.mse_loss(initialOutput, targets);
             var initialLossValue = initialLoss.item<float>();
 
-            imported.Module.train();
+            imported.Train();
             using (var optimizer = torch.optim.AdamW(
-                imported.Module.parameters(),
+                imported.Parameters(),
                 lr: 0.05,
                 weight_decay: 0.01
             ))
@@ -221,15 +233,21 @@ public sealed class TorchModuleFineTuningTests
                 for (var step = 0; step < 80; step++)
                 {
                     optimizer.zero_grad();
-                    using var prediction = (TorchTensor)forward.Invoke(imported.Module, [input])!;
+                    using var prediction = imported.Forward(new Dictionary<string, TorchTensor>
+                    {
+                        [inputValue.Name] = input,
+                    })[outputValue.Name];
                     using var loss = torch.nn.functional.mse_loss(prediction, targets);
                     loss.backward();
                     optimizer.step();
                 }
             }
 
-            imported.Module.eval();
-            using var trainedOutput = (TorchTensor)forward.Invoke(imported.Module, [input])!;
+            imported.Eval();
+            using var trainedOutput = imported.Forward(new Dictionary<string, TorchTensor>
+            {
+                [inputValue.Name] = input,
+            })[outputValue.Name];
             using var trainedLoss = torch.nn.functional.mse_loss(trainedOutput, targets);
             var trainedLossValue = trainedLoss.item<float>();
             using var trainedDetached = trainedOutput.detach();
@@ -243,7 +261,7 @@ public sealed class TorchModuleFineTuningTests
             );
             Assert.False(initialValues.SequenceEqual(trainedValues));
 
-            var trainedModel = imported.Module.ExportOnnxModel(
+            var trainedModel = imported.ExportOnnxModel(
                 inputs: new Dictionary<string, OnnxTensorType>(StringComparer.Ordinal)
                 {
                     ["features"] = OnnxTensorType.Create<float>(inputShape.Select(static x => (OnnxDimension)x)),

@@ -2639,6 +2639,13 @@ internal sealed class CSharpSourcePrinter
     private const string TORCH_TENSOR_TYPE = "global::TorchSharp.torch.Tensor";
     private const string TORCH_MODULE_TYPE = "global::TorchSharp.torch.nn.Module";
 
+    private enum WeightSource
+    {
+        FilePath = 1,
+        Stream = 2,
+        OnnxModel = 3,
+    }
+
     private readonly CompilerComputationTree _tree;
     private readonly CompilerCSharpGenerationOptions _options;
     private readonly StringBuilder _builder = new();
@@ -2699,9 +2706,30 @@ internal sealed class CSharpSourcePrinter
             Line($"public {_options.ClassName}(string weightsPath, string name = \"{Escape(_options.ModuleName)}\") : base(name)");
             Line("{");
             _indent++;
-            PrintWeightLoading();
+            PrintWeightLoading(WeightSource.FilePath);
             _indent--;
             Line("}");
+
+            Line();
+            Line($"public {_options.ClassName}(Stream weightsStream, string name = \"{Escape(_options.ModuleName)}\") : base(name)");
+            Line("{");
+            _indent++;
+            Line("ArgumentNullException.ThrowIfNull(weightsStream);");
+            PrintWeightLoading(WeightSource.Stream);
+            _indent--;
+            Line("}");
+
+            if (_options.WeightStorage == CompilerWeightStorageKind.Onnx)
+            {
+                Line();
+                Line($"public {_options.ClassName}(OnnxModel weightsModel, string name = \"{Escape(_options.ModuleName)}\") : base(name)");
+                Line("{");
+                _indent++;
+                Line("ArgumentNullException.ThrowIfNull(weightsModel);");
+                PrintWeightLoading(WeightSource.OnnxModel);
+                _indent--;
+                Line("}");
+            }
             return;
         }
 
@@ -2900,7 +2928,7 @@ internal sealed class CSharpSourcePrinter
         }
     }
 
-    private void PrintWeightLoading()
+    private void PrintWeightLoading(WeightSource source)
     {
         var externalWeights = CompilerWeightSelection.Select(_tree, _options.WeightStorage);
         if (externalWeights.Count > 0)
@@ -2908,10 +2936,31 @@ internal sealed class CSharpSourcePrinter
             var archiveName = _options.WeightStorage == CompilerWeightStorageKind.Onnx
                 ? "__onnxWeights"
                 : "__safetensorsWeights";
-            var archiveExpression = _options.WeightStorage == CompilerWeightStorageKind.Onnx
-                ? "OnnxModel.FromFile(weightsPath, new OnnxModelBaseOptions { NodeTypeResolutionStrategy = NodeTypeResolutionStrategy.IgnoreIncompatible })"
-                : "SafeTensors.Deserialize(File.ReadAllBytes(weightsPath))";
-            Line($"var {archiveName} = {archiveExpression};");
+            if (_options.WeightStorage == CompilerWeightStorageKind.Onnx)
+            {
+                var archiveExpression = source switch
+                {
+                    WeightSource.FilePath => "OnnxModel.FromFile(weightsPath, new OnnxModelBaseOptions { NodeTypeResolutionStrategy = NodeTypeResolutionStrategy.IgnoreIncompatible })",
+                    WeightSource.Stream => "OnnxModel.FromStream(weightsStream, new OnnxModelBaseOptions { NodeTypeResolutionStrategy = NodeTypeResolutionStrategy.IgnoreIncompatible })",
+                    WeightSource.OnnxModel => "weightsModel",
+                    _ => throw new InvalidOperationException($"Unsupported weight source '{source}'."),
+                };
+                Line($"var {archiveName} = {archiveExpression};");
+            }
+            else if (source == WeightSource.FilePath)
+            {
+                Line($"var {archiveName} = SafeTensors.Deserialize(File.ReadAllBytes(weightsPath));");
+            }
+            else if (source == WeightSource.Stream)
+            {
+                Line("using var __weightsBuffer = new MemoryStream();");
+                Line("weightsStream.CopyTo(__weightsBuffer);");
+                Line($"var {archiveName} = SafeTensors.Deserialize(__weightsBuffer.ToArray());");
+            }
+            else
+            {
+                throw new InvalidOperationException($"Safetensors weights cannot be loaded from source '{source}'.");
+            }
         }
 
         foreach (var member in externalWeights)
@@ -2937,8 +2986,8 @@ internal sealed class CSharpSourcePrinter
                 Line($"if ({localName}.DataType != typeof({clrType})) throw new InvalidDataException(\"ONNX initializer '{Escape(member.Name)}' has an unexpected data type.\");");
                 Line($"if (!{localName}.Shape.SequenceEqual({expectedShape})) throw new InvalidDataException(\"ONNX initializer '{Escape(member.Name)}' has an unexpected shape.\");");
                 var conversion = elementType == CompilerElementType.BFloat16
-                    ? $"((global::Onnxify.Data.Numerics.BFloat16)value!).ToSingle()"
-                    : $"({clrType})value!";
+                    ? $"((global::Onnxify.Data.Numerics.BFloat16)(value ?? throw new InvalidDataException(\"ONNX initializer '{Escape(member.Name)}' contains a null value.\"))).ToSingle()"
+                    : $"({clrType})(value ?? throw new InvalidDataException(\"ONNX initializer '{Escape(member.Name)}' contains a null value.\"))";
                 Line($"var {localName}Values = {localName}.Values.Select(static value => {conversion}).ToArray();");
             }
             else
