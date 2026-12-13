@@ -14,7 +14,8 @@ public sealed class CompilerMobileNetRoundTripTests
         var sourcePath = Path.Combine(
             AppContext.BaseDirectory,
             "Assets",
-            "mobilenet_v2_1.4_224.onnx");
+            "mobilenet_v2_1.4_224.onnx"
+        );
         Assert.True(File.Exists(sourcePath), $"Missing MobileNet fixture '{sourcePath}'.");
 
         var imported = global::Onnxify.Compiler.Compiler.CreateTreeFromOnnx(sourcePath);
@@ -27,24 +28,30 @@ public sealed class CompilerMobileNetRoundTripTests
         Assert.Single(nodes, static step => step.Node is global::Onnxify.GlobalAveragePool);
         Assert.All(
             nodes,
-            static step => Assert.NotEqual(CompilerOperationCapability.Unsupported, step.Descriptor.Capability));
+            static step => Assert.NotEqual(CompilerOperationCapability.Unsupported, step.Descriptor.Capability)
+        );
 
         var exported = global::Onnxify.Compiler.Compiler.GenerateOnnx(tree);
         Assert.True(exported.IsSuccess, FormatDiagnostics(exported.Diagnostics));
         Assert.NotNull(exported.Value);
         var roundTrippedPath = Path.Combine(
             Path.GetTempPath(),
-            $"onnxify-tests-mobilenet-{Guid.NewGuid():N}.onnx");
+            $"onnxify-tests-mobilenet-{Guid.NewGuid():N}.onnx"
+        );
 
         try
         {
             exported.Value.Save(roundTrippedPath, overwrite: true);
-            var generated = global::Onnxify.Compiler.Compiler.GenerateSourceCode(tree, new CompilerCSharpGenerationOptions
+            var generationOptions = new CompilerCSharpGenerationOptions
             {
                 Namespace = "Onnxify.Tests.GeneratedMobileNet",
                 ClassName = "GeneratedMobileNetModule",
                 ModuleName = "generated-mobilenet",
-            });
+            };
+            var generated = global::Onnxify.Compiler.Compiler.GenerateSourceCode(
+                tree: tree,
+                options: generationOptions
+            );
             Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
             Assert.NotNull(generated.Value);
             Assert.Contains("torch.nn.functional.conv2d", generated.SourceCode(), StringComparison.Ordinal);
@@ -53,9 +60,10 @@ public sealed class CompilerMobileNetRoundTripTests
 
             using var weights = new MemoryStream(File.ReadAllBytes(sourcePath));
             var compiled = global::Onnxify.TorchSharp.TorchSharpModuleCompiler.Compile(
-                generated.Value,
-                weights,
-                "Onnxify.Tests.GeneratedMobileNet.GeneratedMobileNetModule");
+                generatedArtifacts: generated.Value,
+                weights: weights,
+                moduleTypeName: "Onnxify.Tests.GeneratedMobileNet.GeneratedMobileNetModule"
+            );
             Assert.True(compiled.IsSuccess, FormatDiagnostics(compiled.Diagnostics));
             Assert.True(weights.CanRead, "The compiler must leave the caller-owned weights stream open.");
             using var module = Assert.IsType<global::Onnxify.TorchSharp.CompiledTorchModule>(compiled.Value);
@@ -65,11 +73,14 @@ public sealed class CompilerMobileNetRoundTripTests
             using var input = global::TorchSharp.torch.tensor(
                 values,
                 [1L, 3L, 224L, 224L],
-                dtype: global::TorchSharp.torch.ScalarType.Float32);
-            var namedOutputs = module.Forward(new Dictionary<string, global::TorchSharp.torch.Tensor>
-            {
-                [tree.Inputs.Single().Name] = input,
-            });
+                dtype: global::TorchSharp.torch.ScalarType.Float32
+            );
+            var namedOutputs = module.Forward(
+                new Dictionary<string, global::TorchSharp.torch.Tensor>
+                {
+                    [tree.Inputs.Single().Name] = input,
+                }
+            );
             using var torchTensor = namedOutputs[tree.Outputs.Single().Name];
             var torchOutput = torchTensor.data<float>().ToArray();
             var originalOutput = ExecuteOnnx(sourcePath, values);
@@ -93,7 +104,9 @@ public sealed class CompilerMobileNetRoundTripTests
         return string.Join(
             Environment.NewLine,
             diagnostics.Select(static diagnostic =>
-                $"{diagnostic.Severity} {diagnostic.Code}: {diagnostic.Message}"));
+                $"{diagnostic.Severity} {diagnostic.Code}: {diagnostic.Message}"
+            )
+        );
     }
 
     private static float[] ExecuteOnnx(string modelPath, float[] inputValues)
@@ -103,8 +116,10 @@ public sealed class CompilerMobileNetRoundTripTests
         [
             NamedOnnxValue.CreateFromTensor(
                 "pixel_values",
-                new DenseTensor<float>(inputValues, [1, 3, 224, 224])),
-        ]);
+                new DenseTensor<float>(inputValues, [1, 3, 224, 224])
+            ),
+        ]
+        );
         return results.Single().AsTensor<float>().ToArray();
     }
 
@@ -116,7 +131,8 @@ public sealed class CompilerMobileNetRoundTripTests
             var tolerance = 0.001f + Math.Abs(expected[index]) * 0.0001f;
             Assert.True(
                 Math.Abs(expected[index] - actual[index]) <= tolerance,
-                $"Output element {index} differed: expected {expected[index]}, got {actual[index]}, tolerance {tolerance}.");
+                $"Output element {index} differed: expected {expected[index]}, got {actual[index]}, tolerance {tolerance}."
+            );
         }
     }
 }

@@ -1,5 +1,5 @@
-using Onnxify.Compiler;
 using Onnxify;
+using Onnxify.Compiler;
 
 namespace Onnxify.Compiler.Tests;
 
@@ -29,10 +29,15 @@ internal static class GeneratedModuleTestHelpers
         var artifact = generatedFiles.OfType<BinaryFile>().SingleOrDefault();
         if (artifact is null && weightsModel is null)
         {
-            throw new InvalidOperationException("Generated module requires external weights; supply the source ONNX model or a generated binary artifact.");
+            throw new InvalidOperationException(
+                "Generated module requires external weights; supply the source ONNX model or a generated binary artifact."
+            );
         }
 
-        var path = Path.Combine(Path.GetTempPath(), $"onnxify-test-{Guid.NewGuid():N}-{artifact?.Name ?? "weights.onnx"}");
+        var path = Path.Combine(
+            Path.GetTempPath(),
+            $"onnxify-test-{Guid.NewGuid():N}-{artifact?.Name ?? "weights.onnx"}"
+        );
         try
         {
             if (artifact is not null)
@@ -42,7 +47,9 @@ internal static class GeneratedModuleTestHelpers
             else
             {
                 var model = weightsModel
-                    ?? throw new InvalidOperationException("The source ONNX model is required when no binary weight artifact is available.");
+                    ?? throw new InvalidOperationException(
+                        "The source ONNX model is required when no binary weight artifact is available."
+                    );
                 model.Save(path, overwrite: true);
             }
             return CreateInstance(weightsPathConstructor, path, name);
@@ -58,7 +65,14 @@ internal static class GeneratedModuleTestHelpers
         params object[] arguments
     )
     {
-        return constructor.Invoke(arguments) as IDisposable
-            ?? throw new InvalidOperationException($"Could not create an IDisposable module using constructor '{constructor}'.");
+        var instance = constructor.Invoke(arguments) as IDisposable;
+        if (instance is null)
+        {
+            throw new InvalidOperationException(
+                $"Could not create an IDisposable module using constructor '{constructor}'."
+            );
+        }
+
+        return instance;
     }
 }

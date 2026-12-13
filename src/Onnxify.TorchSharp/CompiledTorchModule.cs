@@ -15,7 +15,8 @@ public static class TorchSharpModuleCompiler
     public static CompilerResult<CompiledTorchModule> Compile(
         CompilerComputationTree tree,
         Stream? weights = null,
-        CompilerCSharpGenerationOptions? generationOptions = null)
+        CompilerCSharpGenerationOptions? generationOptions = null
+    )
     {
         ArgumentNullException.ThrowIfNull(tree);
         var generated = global::Onnxify.Compiler.Compiler.GenerateSourceCode(tree, generationOptions);
@@ -30,15 +31,19 @@ public static class TorchSharpModuleCompiler
             var generatedWeights = generated.Value.OfType<BinaryFile>().SingleOrDefault();
             if (generatedWeights is not null)
             {
-                using var generatedStream = new MemoryStream(generatedWeights.Data.ToArray(), writable: false);
+                using var generatedStream = new MemoryStream(
+                    generatedWeights.Data.ToArray(),
+                    writable: false
+                );
                 return CompileCore(
-                    generated.Value,
-                    tree.Inputs.Select(static value => value.Name).ToArray(),
-                    tree.Outputs.Select(static value => value.Name).ToArray(),
-                    generatedStream,
+                    artifacts: generated.Value,
+                    inputNames: tree.Inputs.Select(static value => value.Name).ToArray(),
+                    outputNames: tree.Outputs.Select(static value => value.Name).ToArray(),
+                    weights: generatedStream,
                     weightsModel: null,
-                    $"{options.Namespace}.{options.ClassName}",
-                    generated.Diagnostics);
+                    moduleTypeName: $"{options.Namespace}.{options.ClassName}",
+                    priorDiagnostics: generated.Diagnostics
+                );
             }
         }
 
@@ -51,30 +56,34 @@ public static class TorchSharpModuleCompiler
             {
                 return CompilerResult<CompiledTorchModule>.Failure(generated.Diagnostics.Concat(generatedModel.Diagnostics));
             }
+
             return CompileCore(
-                generated.Value,
-                tree.Inputs.Select(static value => value.Name).ToArray(),
-                tree.Outputs.Select(static value => value.Name).ToArray(),
+                artifacts: generated.Value,
+                inputNames: tree.Inputs.Select(static value => value.Name).ToArray(),
+                outputNames: tree.Outputs.Select(static value => value.Name).ToArray(),
                 weights: null,
-                generatedModel.Value,
-                $"{options.Namespace}.{options.ClassName}",
-                generated.Diagnostics.Concat(generatedModel.Diagnostics));
+                weightsModel: generatedModel.Value,
+                moduleTypeName: $"{options.Namespace}.{options.ClassName}",
+                priorDiagnostics: generated.Diagnostics.Concat(generatedModel.Diagnostics)
+            );
         }
 
         return CompileCore(
-            generated.Value,
-            tree.Inputs.Select(static value => value.Name).ToArray(),
-            tree.Outputs.Select(static value => value.Name).ToArray(),
-            weights,
+            artifacts: generated.Value,
+            inputNames: tree.Inputs.Select(static value => value.Name).ToArray(),
+            outputNames: tree.Outputs.Select(static value => value.Name).ToArray(),
+            weights: weights,
             weightsModel: null,
-            $"{options.Namespace}.{options.ClassName}",
-            generated.Diagnostics);
+            moduleTypeName: $"{options.Namespace}.{options.ClassName}",
+            priorDiagnostics: generated.Diagnostics
+        );
     }
 
     /// <summary>Generates, compiles, and loads a TorchSharp module from an ONNX model in memory.</summary>
     public static CompilerResult<CompiledTorchModule> Compile(
         OnnxModel model,
-        CompilerCSharpGenerationOptions? generationOptions = null)
+        CompilerCSharpGenerationOptions? generationOptions = null
+    )
     {
         ArgumentNullException.ThrowIfNull(model);
         var options = new CompilerCSharpGenerationOptions
@@ -92,43 +101,68 @@ public static class TorchSharpModuleCompiler
             return CompilerResult<CompiledTorchModule>.Failure(tree.Diagnostics);
         }
 
-        var generated = global::Onnxify.Compiler.Compiler.GenerateSourceCode(tree.Value, options);
+        var generated = global::Onnxify.Compiler.Compiler.GenerateSourceCode(
+            tree: tree.Value,
+            options: options
+        );
         if (!generated.IsSuccess || generated.Value is null)
         {
             return CompilerResult<CompiledTorchModule>.Failure(tree.Diagnostics.Concat(generated.Diagnostics));
         }
 
         return CompileCore(
-            generated.Value,
-            tree.Value.Inputs.Select(static value => value.Name).ToArray(),
-            tree.Value.Outputs.Select(static value => value.Name).ToArray(),
+            artifacts: generated.Value,
+            inputNames: tree.Value.Inputs.Select(static value => value.Name).ToArray(),
+            outputNames: tree.Value.Outputs.Select(static value => value.Name).ToArray(),
             weights: null,
-            model,
-            $"{options.Namespace}.{options.ClassName}",
-            tree.Diagnostics.Concat(generated.Diagnostics));
+            weightsModel: model,
+            moduleTypeName: $"{options.Namespace}.{options.ClassName}",
+            priorDiagnostics: tree.Diagnostics.Concat(generated.Diagnostics)
+        );
     }
 
     /// <summary>Compiles generated source artifacts and loads their module, optionally supplying weights as a stream.</summary>
     public static CompilerResult<CompiledTorchModule> Compile(
         IEnumerable<IFile> generatedArtifacts,
         Stream? weights = null,
-        string? moduleTypeName = null)
+        string? moduleTypeName = null
+    )
     {
         ArgumentNullException.ThrowIfNull(generatedArtifacts);
         var artifacts = generatedArtifacts.ToArray();
         if (weights is null && artifacts.OfType<BinaryFile>().SingleOrDefault() is { } binaryWeights)
         {
-            using var generatedStream = new MemoryStream(binaryWeights.Data.ToArray(), writable: false);
-            return CompileCore(artifacts, null, null, generatedStream, null, moduleTypeName, null);
+            using var generatedStream = new MemoryStream(
+                binaryWeights.Data.ToArray(),
+                writable: false
+            );
+            return CompileCore(
+                artifacts: artifacts,
+                inputNames: null,
+                outputNames: null,
+                weights: generatedStream,
+                weightsModel: null,
+                moduleTypeName: moduleTypeName,
+                priorDiagnostics: null
+            );
         }
-        return CompileCore(artifacts, null, null, weights, null, moduleTypeName, null);
+        return CompileCore(
+            artifacts: artifacts,
+            inputNames: null,
+            outputNames: null,
+            weights: weights,
+            weightsModel: null,
+            moduleTypeName: moduleTypeName,
+            priorDiagnostics: null
+        );
     }
 
     /// <summary>Compiles generated source artifacts with an explicit tensor contract and optional stream weights.</summary>
     public static CompilerResult<CompiledTorchModule> Compile(
         IEnumerable<IFile> generatedArtifacts,
         Stream? weights,
-        TorchSharpModuleCompilationOptions compilationOptions)
+        TorchSharpModuleCompilationOptions compilationOptions
+    )
     {
         ArgumentNullException.ThrowIfNull(generatedArtifacts);
         ArgumentNullException.ThrowIfNull(compilationOptions);
@@ -137,52 +171,65 @@ public static class TorchSharpModuleCompiler
         {
             using var generatedStream = new MemoryStream(binaryWeights.Data.ToArray(), writable: false);
             return CompileCore(
-                artifacts,
-                compilationOptions.InputNames?.ToArray(),
-                compilationOptions.OutputNames?.ToArray(),
-                generatedStream,
-                null,
-                compilationOptions.ModuleTypeName,
-                null);
+                artifacts: artifacts,
+                inputNames: compilationOptions.InputNames?.ToArray(),
+                outputNames: compilationOptions.OutputNames?.ToArray(),
+                weights: generatedStream,
+                weightsModel: null,
+                moduleTypeName: compilationOptions.ModuleTypeName,
+                priorDiagnostics: null
+            );
         }
         return CompileCore(
-            artifacts,
-            compilationOptions.InputNames?.ToArray(),
-            compilationOptions.OutputNames?.ToArray(),
-            weights,
-            null,
-            compilationOptions.ModuleTypeName,
-            null);
+            artifacts: artifacts,
+            inputNames: compilationOptions.InputNames?.ToArray(),
+            outputNames: compilationOptions.OutputNames?.ToArray(),
+            weights: weights,
+            weightsModel: null,
+            moduleTypeName: compilationOptions.ModuleTypeName,
+            priorDiagnostics: null
+        );
     }
 
     /// <summary>Compiles generated source artifacts and loads their module using an in-memory ONNX model for weights.</summary>
     public static CompilerResult<CompiledTorchModule> Compile(
         IEnumerable<IFile> generatedArtifacts,
         OnnxModel weightsModel,
-        string? moduleTypeName = null)
+        string? moduleTypeName = null
+    )
     {
         ArgumentNullException.ThrowIfNull(generatedArtifacts);
         ArgumentNullException.ThrowIfNull(weightsModel);
-        return CompileCore(generatedArtifacts, null, null, null, weightsModel, moduleTypeName, null);
+        return CompileCore(
+            artifacts: generatedArtifacts,
+            inputNames: null,
+            outputNames: null,
+            weights: null,
+            weightsModel: weightsModel,
+            moduleTypeName: moduleTypeName,
+            priorDiagnostics: null
+        );
     }
 
     /// <summary>Compiles source artifacts with an explicit tensor contract and in-memory ONNX weights.</summary>
     public static CompilerResult<CompiledTorchModule> Compile(
         IEnumerable<IFile> generatedArtifacts,
         OnnxModel weightsModel,
-        TorchSharpModuleCompilationOptions compilationOptions)
+        TorchSharpModuleCompilationOptions compilationOptions
+    )
     {
         ArgumentNullException.ThrowIfNull(generatedArtifacts);
         ArgumentNullException.ThrowIfNull(weightsModel);
         ArgumentNullException.ThrowIfNull(compilationOptions);
         return CompileCore(
-            generatedArtifacts,
-            compilationOptions.InputNames?.ToArray(),
-            compilationOptions.OutputNames?.ToArray(),
-            null,
-            weightsModel,
-            compilationOptions.ModuleTypeName,
-            null);
+            artifacts: generatedArtifacts,
+            inputNames: compilationOptions.InputNames?.ToArray(),
+            outputNames: compilationOptions.OutputNames?.ToArray(),
+            weights: null,
+            weightsModel: weightsModel,
+            moduleTypeName: compilationOptions.ModuleTypeName,
+            priorDiagnostics: null
+        );
     }
 
     private static CompilerResult<CompiledTorchModule> CompileCore(
@@ -192,7 +239,8 @@ public static class TorchSharpModuleCompiler
         Stream? weights,
         OnnxModel? weightsModel,
         string? moduleTypeName,
-        IEnumerable<CompilerDiagnostic>? priorDiagnostics)
+        IEnumerable<CompilerDiagnostic>? priorDiagnostics
+    )
     {
         var diagnostics = new List<CompilerDiagnostic>(priorDiagnostics ?? []);
         var sources = artifacts.OfType<SourceCodeFile>().ToArray();
@@ -208,10 +256,11 @@ public static class TorchSharpModuleCompiler
             new CSharpParseOptions(LanguageVersion.Latest),
             source.Name)).ToArray();
         var compilation = CSharpCompilation.Create(
-            assemblyName,
-            syntaxTrees,
-            GetMetadataReferences(),
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+            assemblyName: assemblyName,
+            syntaxTrees: syntaxTrees,
+            references: GetMetadataReferences(),
+            options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+        );
 
         using var assemblyStream = new MemoryStream();
         var emit = compilation.Emit(assemblyStream);
@@ -224,7 +273,10 @@ public static class TorchSharpModuleCompiler
         }
 
         assemblyStream.Position = 0;
-        var assemblyPath = Path.Combine(Path.GetTempPath(), $"{assemblyName}.dll");
+        var assemblyPath = Path.Combine(
+            Path.GetTempPath(),
+            $"{assemblyName}.dll"
+        );
         File.WriteAllBytes(assemblyPath, assemblyStream.ToArray());
         var loadContext = new AssemblyLoadContext(assemblyName, isCollectible: true);
         loadContext.Resolving += ResolveFromDefaultContext;
@@ -242,17 +294,25 @@ public static class TorchSharpModuleCompiler
                 : assembly.GetType(moduleTypeName, throwOnError: false, ignoreCase: false);
             if (moduleType is null || !typeof(global::TorchSharp.torch.nn.Module).IsAssignableFrom(moduleType))
             {
-                throw new InvalidOperationException(moduleTypeName is null
+                var message = moduleTypeName is null
                     ? $"Expected one public TorchSharp module type, found {candidates.Length}. Specify its fully qualified type name."
-                    : $"Type '{moduleTypeName}' is not a public TorchSharp module in the generated assembly.");
+                    : $"Type '{moduleTypeName}' is not a public TorchSharp module in the generated assembly.";
+                throw new InvalidOperationException(message);
             }
 
             var inputNamesFromContract = inputNames ?? GetContractNames<ModuleInputAttribute>(moduleType);
             var outputNamesFromContract = outputNames ?? GetContractNames<ModuleOutputAttribute>(moduleType);
             var module = CreateModule(moduleType, weights, weightsModel);
             return CompilerResult<CompiledTorchModule>.Success(
-                new CompiledTorchModule(module, loadContext, assemblyPath, inputNamesFromContract, outputNamesFromContract),
-                diagnostics);
+                value: new CompiledTorchModule(
+                    module: module,
+                    loadContext: loadContext,
+                    assemblyPath: assemblyPath,
+                    inputNames: inputNamesFromContract,
+                    outputNames: outputNamesFromContract
+                ),
+                diagnostics: diagnostics
+            );
         }
         catch (Exception exception)
         {
@@ -300,7 +360,8 @@ public static class TorchSharpModuleCompiler
     private static global::TorchSharp.torch.nn.Module CreateModule(
         Type moduleType,
         Stream? weights,
-        OnnxModel? weightsModel)
+        OnnxModel? weightsModel
+    )
     {
         var streamConstructor = moduleType.GetConstructor([typeof(Stream), typeof(string)])
             ?? moduleType.GetConstructor([typeof(Stream)]);
@@ -415,7 +476,8 @@ public static class TorchSharpModuleCompiler
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal static WeakReference? DisposeModuleAndUnload(
         global::TorchSharp.torch.nn.Module? module,
-        AssemblyLoadContext? loadContext)
+        AssemblyLoadContext? loadContext
+    )
     {
         module?.Dispose();
         if (loadContext is null)
@@ -433,17 +495,24 @@ public static class TorchSharpModuleCompiler
             ? CompilerDiagnosticSeverity.Error
             : CompilerDiagnosticSeverity.Warning;
         return new CompilerDiagnostic(
-            $"DYNAMIC_{diagnostic.Id}",
-            diagnostic.ToString(),
-            CompilerDiagnosticStage.Emit,
-            severity);
+            code: $"DYNAMIC_{diagnostic.Id}",
+            message: diagnostic.ToString(),
+            stage: CompilerDiagnosticStage.Emit,
+            severity: severity
+        );
     }
 
-    private static CompilerDiagnostic Error(string message) => new(
-        CompilerDiagnosticCodes.InvalidSource,
-        message,
-        CompilerDiagnosticStage.Emit,
-        CompilerDiagnosticSeverity.Error);
+    private static CompilerDiagnostic Error(string message)
+    {
+        var result = new CompilerDiagnostic(
+            code: CompilerDiagnosticCodes.InvalidSource,
+            message: message,
+            stage: CompilerDiagnosticStage.Emit,
+            severity: CompilerDiagnosticSeverity.Error
+        );
+
+        return result;
+    }
 }
 
 /// <summary>Specifies module type and input/output names when source artifacts do not declare tensor contract attributes.</summary>
@@ -475,7 +544,8 @@ public sealed class CompiledTorchModule : IDisposable
         AssemblyLoadContext loadContext,
         string assemblyPath,
         string[] inputNames,
-        string[] outputNames)
+        string[] outputNames
+    )
     {
         _module = module;
         _loadContext = loadContext;
@@ -492,7 +562,8 @@ public sealed class CompiledTorchModule : IDisposable
 
     /// <summary>Runs the module with named tensor inputs and returns named output tensors.</summary>
     public IReadOnlyDictionary<string, global::TorchSharp.torch.Tensor> Forward(
-        IReadOnlyDictionary<string, global::TorchSharp.torch.Tensor> inputs)
+        IReadOnlyDictionary<string, global::TorchSharp.torch.Tensor> inputs
+    )
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(inputs);
@@ -564,7 +635,8 @@ public sealed class CompiledTorchModule : IDisposable
     public OnnxModel ExportOnnxModel(
         IReadOnlyDictionary<string, OnnxTensorType> inputs,
         IReadOnlyDictionary<string, OnnxTensorType> outputs,
-        OnnxModelCreationOptions options)
+        OnnxModelCreationOptions options
+    )
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         return GetModule().ExportOnnxModel(inputs, outputs, options);

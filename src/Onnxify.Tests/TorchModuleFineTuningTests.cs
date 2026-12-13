@@ -26,7 +26,11 @@ public sealed class TorchModuleFineTuningTests
         bool exportTrainedWeights
     )
     {
-        var sourcePath = Path.Combine(AppContext.BaseDirectory, "Assets", modelFileName);
+        var sourcePath = Path.Combine(
+            AppContext.BaseDirectory,
+            "Assets",
+            modelFileName
+        );
         Assert.True(File.Exists(sourcePath), $"Missing MobileNet fixture '{sourcePath}'.");
 
         var model = OnnxModel.FromFile(
@@ -49,7 +53,11 @@ public sealed class TorchModuleFineTuningTests
             .ToArray();
         var inputValue = model.Graph.Inputs.Single();
         var outputValue = model.Graph.Outputs.Single();
-        var tempRoot = Path.Combine(Path.GetTempPath(), "TorchModuleFineTuning", Guid.NewGuid().ToString("N"));
+        var tempRoot = Path.Combine(
+            Path.GetTempPath(),
+            "TorchModuleFineTuning",
+            Guid.NewGuid().ToString("N")
+        );
         Directory.CreateDirectory(tempRoot);
 
         try
@@ -62,13 +70,19 @@ public sealed class TorchModuleFineTuningTests
                 model
             );
 
-            using var torchInput = torch.tensor(inputValues, inputShape, dtype: ScalarType.Float32);
+            using var torchInput = torch.tensor(
+                inputValues,
+                inputShape,
+                dtype: ScalarType.Float32
+            );
             using var targets = torch.tensor(new long[] { 0L }, dtype: ScalarType.Int64);
             imported.Eval();
-            using var initialOutput = imported.Forward(new Dictionary<string, TorchTensor>
-            {
-                [inputValue.Name] = torchInput,
-            })[outputValue.Name];
+            using var initialOutput = imported.Forward(
+                new Dictionary<string, TorchTensor>
+                {
+                    [inputValue.Name] = torchInput,
+                }
+            )[outputValue.Name];
             using var initialDetached = initialOutput.detach();
             using var initialCpu = initialDetached.cpu();
             var initialValues = initialCpu.data<float>().ToArray();
@@ -81,10 +95,12 @@ public sealed class TorchModuleFineTuningTests
             ))
             {
                 optimizer.zero_grad();
-                using var prediction = imported.Forward(new Dictionary<string, TorchTensor>
-                {
-                    [inputValue.Name] = torchInput,
-                })[outputValue.Name];
+                using var prediction = imported.Forward(
+                    new Dictionary<string, TorchTensor>
+                    {
+                        [inputValue.Name] = torchInput,
+                    }
+                )[outputValue.Name];
                 using var loss = torch.nn.functional.cross_entropy(prediction, targets);
                 Assert.True(float.IsFinite(loss.item<float>()), "MobileNet training loss must be finite.");
                 loss.backward();
@@ -92,10 +108,12 @@ public sealed class TorchModuleFineTuningTests
             }
 
             imported.Eval();
-            using var trainedOutput = imported.Forward(new Dictionary<string, TorchTensor>
-            {
-                [inputValue.Name] = torchInput,
-            })[outputValue.Name];
+            using var trainedOutput = imported.Forward(
+                new Dictionary<string, TorchTensor>
+                {
+                    [inputValue.Name] = torchInput,
+                }
+            )[outputValue.Name];
             using var trainedDetached = trainedOutput.detach();
             using var trainedCpu = trainedDetached.cpu();
             var trainedValues = trainedCpu.data<float>().ToArray();
@@ -124,7 +142,10 @@ public sealed class TorchModuleFineTuningTests
                     ProducerName = "onnxify-tests",
                 }
             );
-            var trainedPath = Path.Combine(tempRoot, "fine-tuned.onnx");
+            var trainedPath = Path.Combine(
+                tempRoot,
+                "fine-tuned.onnx"
+            );
             trainedModel.Save(trainedPath, overwrite: true);
 
             using var session = OnnxRuntimeCompatibilityAssert.CreateSession(
@@ -135,7 +156,10 @@ public sealed class TorchModuleFineTuningTests
             using var results = session.Run(
                 [NamedOnnxValue.CreateFromTensor(
                     inputValue.Name,
-                    new DenseTensor<float>(inputValues, inputShape.Select(static x => checked((int)x)).ToArray())
+                    new DenseTensor<float>(
+                        inputValues,
+                        inputShape.Select(static x => checked((int)x)).ToArray()
+                    )
                 )]
             );
 
@@ -196,7 +220,11 @@ public sealed class TorchModuleFineTuningTests
     {
         var inputValue = sourceModel.Graph.Inputs.Single();
         var outputValue = sourceModel.Graph.Outputs.Single();
-        var tempRoot = Path.Combine(Path.GetTempPath(), "TorchModuleFineTuning", Guid.NewGuid().ToString("N"));
+        var tempRoot = Path.Combine(
+            Path.GetTempPath(),
+            "TorchModuleFineTuning",
+            Guid.NewGuid().ToString("N")
+        );
         Directory.CreateDirectory(tempRoot);
 
         try
@@ -210,13 +238,23 @@ public sealed class TorchModuleFineTuningTests
                 sourceModel
             );
 
-            using var input = torch.tensor(inputValues, inputShape, dtype: ScalarType.Float32);
-            using var targets = torch.tensor(targetValues, targetShape, dtype: ScalarType.Float32);
+            using var input = torch.tensor(
+                inputValues,
+                inputShape,
+                dtype: ScalarType.Float32
+            );
+            using var targets = torch.tensor(
+                targetValues,
+                targetShape,
+                dtype: ScalarType.Float32
+            );
 
-            using var initialOutput = imported.Forward(new Dictionary<string, TorchTensor>
-            {
-                [inputValue.Name] = input,
-            })[outputValue.Name];
+            using var initialOutput = imported.Forward(
+                new Dictionary<string, TorchTensor>
+                {
+                    [inputValue.Name] = input,
+                }
+            )[outputValue.Name];
             using var initialDetached = initialOutput.detach();
             using var initialCpu = initialDetached.cpu();
             var initialValues = initialCpu.data<float>().ToArray();
@@ -233,10 +271,12 @@ public sealed class TorchModuleFineTuningTests
                 for (var step = 0; step < 80; step++)
                 {
                     optimizer.zero_grad();
-                    using var prediction = imported.Forward(new Dictionary<string, TorchTensor>
-                    {
-                        [inputValue.Name] = input,
-                    })[outputValue.Name];
+                    using var prediction = imported.Forward(
+                        new Dictionary<string, TorchTensor>
+                        {
+                            [inputValue.Name] = input,
+                        }
+                    )[outputValue.Name];
                     using var loss = torch.nn.functional.mse_loss(prediction, targets);
                     loss.backward();
                     optimizer.step();
@@ -244,10 +284,12 @@ public sealed class TorchModuleFineTuningTests
             }
 
             imported.Eval();
-            using var trainedOutput = imported.Forward(new Dictionary<string, TorchTensor>
-            {
-                [inputValue.Name] = input,
-            })[outputValue.Name];
+            using var trainedOutput = imported.Forward(
+                new Dictionary<string, TorchTensor>
+                {
+                    [inputValue.Name] = input,
+                }
+            )[outputValue.Name];
             using var trainedLoss = torch.nn.functional.mse_loss(trainedOutput, targets);
             var trainedLossValue = trainedLoss.item<float>();
             using var trainedDetached = trainedOutput.detach();
@@ -276,7 +318,10 @@ public sealed class TorchModuleFineTuningTests
                     ProducerName = "onnxify-tests",
                 }
             );
-            var trainedPath = Path.Combine(tempRoot, "fine-tuned.onnx");
+            var trainedPath = Path.Combine(
+                tempRoot,
+                "fine-tuned.onnx"
+            );
             trainedModel.Save(trainedPath, overwrite: true);
 
             using var session = OnnxRuntimeCompatibilityAssert.CreateSession(
@@ -287,7 +332,10 @@ public sealed class TorchModuleFineTuningTests
             using var results = session.Run(
                 [NamedOnnxValue.CreateFromTensor(
                     "features",
-                    new DenseTensor<float>(inputValues, inputShape.Select(static x => checked((int)x)).ToArray())
+                    new DenseTensor<float>(
+                        inputValues,
+                        inputShape.Select(static x => checked((int)x)).ToArray()
+                    )
                 )]
             );
 

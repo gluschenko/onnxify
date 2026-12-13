@@ -12,13 +12,22 @@ public sealed class TorchSharpModuleCompilerTests
         var model = CreateIdentityModel();
         var result = TorchSharpModuleCompiler.Compile(model);
 
-        Assert.True(result.IsSuccess, string.Join(Environment.NewLine, result.Diagnostics.Select(static item => item.Message)));
+        Assert.True(
+            result.IsSuccess,
+            string.Join(Environment.NewLine, result.Diagnostics.Select(static item => item.Message))
+        );
         using var compiled = Assert.IsType<CompiledTorchModule>(result.Value);
-        using var input = torch.tensor(new float[] { 1f, 2f, 3f, 4f }, [2L, 2L], dtype: ScalarType.Float32);
-        var outputs = compiled.Forward(new Dictionary<string, Tensor>
-        {
-            ["input"] = input,
-        });
+        using var input = torch.tensor(
+            new float[] { 1f, 2f, 3f, 4f },
+            [2L, 2L],
+            dtype: ScalarType.Float32
+        );
+        var outputs = compiled.Forward(
+            new Dictionary<string, Tensor>
+            {
+                ["input"] = input,
+            }
+        );
 
         Assert.Equal(["input"], compiled.InputNames);
         Assert.Equal(["output"], compiled.OutputNames);
@@ -30,15 +39,21 @@ public sealed class TorchSharpModuleCompilerTests
     public void Forward_RejectsMissingAndUnexpectedInputNames()
     {
         var result = TorchSharpModuleCompiler.Compile(CreateIdentityModel());
-        Assert.True(result.IsSuccess, string.Join(Environment.NewLine, result.Diagnostics.Select(static item => item.Message)));
+        Assert.True(
+            result.IsSuccess,
+            string.Join(Environment.NewLine, result.Diagnostics.Select(static item => item.Message))
+        );
         using var compiled = Assert.IsType<CompiledTorchModule>(result.Value);
         using var unexpectedInput = torch.empty([1L]);
 
-        var exception = Assert.Throws<ArgumentException>(() => compiled.Forward(
-            new Dictionary<string, Tensor>(StringComparer.Ordinal)
-            {
-                ["wrong"] = unexpectedInput,
-            }));
+        var exception = Assert.Throws<ArgumentException>(
+            () => compiled.Forward(
+                new Dictionary<string, Tensor>(StringComparer.Ordinal)
+                {
+                    ["wrong"] = unexpectedInput,
+                }
+            )
+        );
 
         Assert.Contains("Missing: [input]", exception.Message, StringComparison.Ordinal);
         Assert.Contains("Unexpected: [wrong]", exception.Message, StringComparison.Ordinal);
@@ -50,15 +65,28 @@ public sealed class TorchSharpModuleCompilerTests
         var model = CreateAddAndIdentityModel();
         var result = TorchSharpModuleCompiler.Compile(model);
 
-        Assert.True(result.IsSuccess, string.Join(Environment.NewLine, result.Diagnostics.Select(static item => item.Message)));
+        Assert.True(
+            result.IsSuccess,
+            string.Join(Environment.NewLine, result.Diagnostics.Select(static item => item.Message))
+        );
         using var compiled = Assert.IsType<CompiledTorchModule>(result.Value);
-        using var left = torch.tensor(new float[] { 1f, 2f }, [2L], dtype: ScalarType.Float32);
-        using var right = torch.tensor(new float[] { 3f, 4f }, [2L], dtype: ScalarType.Float32);
-        var outputs = compiled.Forward(new Dictionary<string, Tensor>
-        {
-            ["left"] = left,
-            ["right"] = right,
-        });
+        using var left = torch.tensor(
+            new float[] { 1f, 2f },
+            [2L],
+            dtype: ScalarType.Float32
+        );
+        using var right = torch.tensor(
+            new float[] { 3f, 4f },
+            [2L],
+            dtype: ScalarType.Float32
+        );
+        var outputs = compiled.Forward(
+            new Dictionary<string, Tensor>
+            {
+                ["left"] = left,
+                ["right"] = right,
+            }
+        );
 
         Assert.Equal(["left", "right"], compiled.InputNames);
         Assert.Equal(["sum", "copy"], compiled.OutputNames);
@@ -80,7 +108,8 @@ public sealed class TorchSharpModuleCompilerTests
             {
                 Input = input,
                 Output = output,
-            });
+            }
+        );
         graph.AddOutput("output", OnnxTensorType.Create<float>([2L, 2L]));
         return model;
     }
@@ -99,7 +128,8 @@ public sealed class TorchSharpModuleCompilerTests
                 A = left,
                 B = right,
                 C = sum,
-            });
+            }
+        );
         var copy = graph.AddEdge("copy");
         graph.Identity(
             name: "copy_input",
@@ -107,7 +137,8 @@ public sealed class TorchSharpModuleCompilerTests
             {
                 Input = left,
                 Output = copy,
-            });
+            }
+        );
         graph.AddOutput("sum", OnnxTensorType.Create<float>([2L]));
         graph.AddOutput("copy", OnnxTensorType.Create<float>([2L]));
         return model;

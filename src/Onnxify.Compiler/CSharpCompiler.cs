@@ -2971,12 +2971,14 @@ internal sealed class CSharpSourcePrinter
                     code: CompilerDiagnosticCodes.Unsupported,
                     message: $"Initializer '{member.Name}' is not a dense tensor and cannot be loaded from an external weight file.",
                     stage: CompilerDiagnosticStage.Emit,
-                    span: member.Span);
+                    span: member.Span
+                );
             }
 
             var memberName = CompilerCSharpNaming.Identifier(member.Name);
             var localName = CompilerCSharpNaming.Identifier($"__weight_{member.Name}");
-            var expectedShape = "new long[] { " + string.Join(", ", tensor.Dimensions.Select(DimensionValue)) + " }";
+            var dimensions = tensor.Dimensions.Select(DimensionValue);
+            var expectedShape = $"new long[] {{ {string.Join(", ", dimensions)} }}";
             var elementType = tensor.ElementType;
             var torchType = CompilerElementTypeMap.ToTorchSharpScalarTypeName(elementType);
             if (_options.WeightStorage == CompilerWeightStorageKind.Onnx)
@@ -2994,7 +2996,10 @@ internal sealed class CSharpSourcePrinter
             {
                 var tensorLocalName = $"{localName}Metadata";
                 Line($"var {tensorLocalName} = __safetensorsWeights.Tensor(\"{Escape(member.Name)}\");");
-                var expectedSafetensorsShape = "new ulong[] { " + string.Join(", ", tensor.Dimensions.Select(DimensionValue).Select(static dimension => $"(ulong){dimension}")) + " }";
+                var safetensorsDimensions = tensor.Dimensions
+                    .Select(DimensionValue)
+                    .Select(static dimension => $"(ulong){dimension}");
+                var expectedSafetensorsShape = $"new ulong[] {{ {string.Join(", ", safetensorsDimensions)} }}";
                 Line($"if (!{tensorLocalName}.Shape.SequenceEqual({expectedSafetensorsShape})) throw new InvalidDataException(\"Safetensors tensor '{Escape(member.Name)}' has an unexpected shape.\");");
                 if (elementType == CompilerElementType.BFloat16)
                 {
