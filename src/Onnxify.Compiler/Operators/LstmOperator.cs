@@ -1,4 +1,5 @@
 using Onnxify;
+using Onnxify.Compiler.Helpers;
 using Onnxify.Compiler.Operators.Helpers;
 
 namespace Onnxify.Compiler.Operators;

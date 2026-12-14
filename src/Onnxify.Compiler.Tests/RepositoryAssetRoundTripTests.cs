@@ -10,8 +10,8 @@ public sealed class RepositoryAssetRoundTripTests
     public static IEnumerable<object[]> RepositoryModels =>
     [
         ["mobilenet_v2_1.4_224.onnx", 224L, Array.Empty<string>(), Array.Empty<string>()],
-        ["yolo26s.onnx", 640L, Array.Empty<string>(), new[] { "GatherElements", "ReduceMax", "Resize", "TopK" }],
-        ["gtcrn_simple.onnx", 1L, Array.Empty<string>(), new[] { "BatchNormalization", "ConvTranspose", "GRU", "Pad", "ReduceMean", "ScatterND" }],
+        ["yolo26s.onnx", 640L, Array.Empty<string>(), Array.Empty<string>()],
+        ["gtcrn_simple.onnx", 1L, Array.Empty<string>(), Array.Empty<string>()],
     ];
 
     [Theory]
