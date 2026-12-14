@@ -7,6 +7,20 @@ internal sealed class PReluOperator() : ActivationOperator<Onnxify.PRelu>("PRelu
 {
     protected override string PrintTorchSharp(Onnxify.PRelu node, CompilerSourceSpan? span)
     {
-        return $"torch.nn.functional.prelu({Input(node)}, {node.Inputs[1].Name})";
+        return $"PReluTensor({Input(node)}, {CompilerCSharpNaming.Identifier(node.Inputs[1].Name)})";
+    }
+
+    public override string PrintTorchSharp(CompilerOnnxStep operation, CompilerTorchSharpPrintContext context)
+    {
+        var input = CompilerCSharpNaming.Identifier(operation.Node.Inputs[0].Name);
+        var slopeName = operation.Node.Inputs[1].Name;
+        var slope = CompilerCSharpNaming.Identifier(slopeName);
+        if (!context.TryGetValueType(slopeName, out var slopeType)
+            || slopeType is not CompilerTensorType { Dimensions: { Count: > 1 } })
+        {
+            return $"torch.nn.functional.prelu({input}, {slope})";
+        }
+
+        return $"PReluTensor({input}, {slope})";
     }
 }

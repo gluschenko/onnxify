@@ -62,7 +62,7 @@ internal sealed class NotOperator() : UnaryOperator<Onnxify.Not>("Not", "logical
 
     protected override string PrintTorchSharp(Onnxify.Not node, CompilerSourceSpan? span)
     {
-        return $"torch.logical_not({node.Inputs[0].Name})";
+        return $"torch.logical_not({CompilerCSharpNaming.Identifier(node.Inputs[0].Name)})";
     }
 }
 

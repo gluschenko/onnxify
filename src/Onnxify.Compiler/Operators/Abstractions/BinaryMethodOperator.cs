@@ -1,4 +1,4 @@
-﻿using Onnxify;
+using Onnxify;
 
 namespace Onnxify.Compiler.Operators;
 
@@ -12,7 +12,7 @@ internal abstract class BinaryMethodOperator<TNode>(
 {
     protected override string PrintTorchSharp(TNode node, CompilerSourceSpan? span)
     {
-        return $"{node.Inputs[0].Name}.{MethodName}({node.Inputs[1].Name})";
+        return $"{CompilerCSharpNaming.Identifier(node.Inputs[0].Name)}.{MethodName}({CompilerCSharpNaming.Identifier(node.Inputs[1].Name)})";
     }
 }
 

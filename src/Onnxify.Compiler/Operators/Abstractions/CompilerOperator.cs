@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using Onnxify;
 using Onnxify.Compiler;
 
@@ -353,7 +353,9 @@ internal abstract class CompilerOperator<TNode>(CompilerOperatorIdentity identit
 
     internal override CompilerOnnxStep PrepareOperationForTorchSharp(CompilerOnnxStep operation)
     {
-        return TryGetTypedNode(operation.Node, out var typedNode) && !ReferenceEquals(operation.Node, typedNode)
+        return TryGetTypedNode(operation.Node, out var typedNode)
+            && !ReferenceEquals(operation.Node, typedNode)
+            && CompilerOnnxStep.HasSameWireForm(operation.Node, typedNode)
             ? new CompilerOnnxStep(typedNode, operation.Descriptor, operation.Span, operation.Name)
             : operation;
     }

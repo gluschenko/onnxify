@@ -24,7 +24,7 @@ internal sealed class NegOperator() : UnaryOperator<Onnxify.Neg>("Neg", "neg", [
     ];
     protected override string PrintTorchSharp(Onnxify.Neg node, CompilerSourceSpan? span)
     {
-        return $"(-{node.Inputs[0].Name})";
+        return $"(-{CompilerCSharpNaming.Identifier(node.Inputs[0].Name)})";
     }
 }
 

@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Reflection;
 using System.Text;
 using ICSharpCode.Decompiler;
@@ -2916,10 +2916,22 @@ internal sealed class CSharpSourcePrinter
             Line("}");
         }
 
+        if (_tree.Operations.OfType<CompilerOnnxStep>().Any(operation => operation.Node.OpType is "LSTM" or "GRU"))
+        {
+            PrintOnnxRecurrentDirectionHelpers();
+        }
+
         if (_tree.Operations.OfType<CompilerOnnxStep>().Any(operation => operation.Node.OpType == "LSTM"))
         {
             PrintOnnxLstmHelper();
         }
+
+        if (_tree.Operations.OfType<CompilerOnnxStep>().Any(operation => operation.Node.OpType == "GRU"))
+        {
+            PrintOnnxGruHelper();
+        }
+
+        PrintNeuralOperatorHelpers();
 
         foreach (var block in _tree.Blocks)
         {
@@ -3029,13 +3041,48 @@ internal sealed class CSharpSourcePrinter
         return fixedDimension.Value;
     }
 
+    private void PrintOnnxRecurrentDirectionHelpers()
+    {
+        Line();
+        Line("private static int GetOnnxDirectionCount(string direction)");
+        Line("{");
+        _indent++;
+        Line("switch (direction)");
+        Line("{");
+        _indent++;
+        Line("case \"forward\": return 1;");
+        Line("case \"reverse\": return 1;");
+        Line("case \"bidirectional\": return 2;");
+        Line("default: throw new NotSupportedException($\"ONNX recurrent direction '{direction}' is not supported.\");");
+        _indent--;
+        Line("}");
+        _indent--;
+        Line("}");
+
+        Line();
+        Line("private static bool IsOnnxDirectionReversed(string direction, int directionIndex)");
+        Line("{");
+        _indent++;
+        Line("switch (direction)");
+        Line("{");
+        _indent++;
+        Line("case \"forward\": return false;");
+        Line("case \"reverse\": return true;");
+        Line("case \"bidirectional\": return directionIndex == 1;");
+        Line("default: throw new NotSupportedException($\"ONNX recurrent direction '{direction}' is not supported.\");");
+        _indent--;
+        Line("}");
+        _indent--;
+        Line("}");
+    }
+
     private void PrintOnnxLstmHelper()
     {
         Line();
         Line($"private static {TORCH_TENSOR_TYPE}[] RunOnnxLstm({TORCH_TENSOR_TYPE} input, {TORCH_TENSOR_TYPE} weights, {TORCH_TENSOR_TYPE} recurrentWeights, {TORCH_TENSOR_TYPE} bias, long hiddenSize, string direction, long inputForget)");
         Line("{");
         _indent++;
-        Line("var directionCount = direction == \"bidirectional\" ? 2 : 1;");
+        Line("var directionCount = GetOnnxDirectionCount(direction);");
         Line("var sequenceLength = input.shape[0];");
         Line("var batchSize = input.shape[1];");
         Line("var outputsByDirection = new " + TORCH_TENSOR_TYPE + "[directionCount][];");
@@ -3044,7 +3091,7 @@ internal sealed class CSharpSourcePrinter
         Line("for (var directionIndex = 0; directionIndex < directionCount; directionIndex++)");
         Line("{");
         _indent++;
-        Line("var reverse = direction == \"reverse\" || direction == \"bidirectional\" && directionIndex == 1;");
+        Line("var reverse = IsOnnxDirectionReversed(direction, directionIndex);");
         Line("var inputWeights = weights.select(0, directionIndex);");
         Line("var recurrent = recurrentWeights.select(0, directionIndex);");
         Line("var directionBias = bias is null ? torch.zeros(new long[] { directionCount, 8 * hiddenSize }, dtype: input.dtype, device: input.device).select(0, directionIndex) : bias.select(0, directionIndex);");
@@ -3080,6 +3127,428 @@ internal sealed class CSharpSourcePrinter
         Line("}");
     }
 
+    private void PrintOnnxGruHelper()
+    {
+        Line();
+        Line($"private static {TORCH_TENSOR_TYPE}[] RunOnnxGru({TORCH_TENSOR_TYPE} input, {TORCH_TENSOR_TYPE} weights, {TORCH_TENSOR_TYPE} recurrentWeights, {TORCH_TENSOR_TYPE}? bias, {TORCH_TENSOR_TYPE}? sequenceLengths, {TORCH_TENSOR_TYPE}? initialHidden, long hiddenSize, string direction, long linearBeforeReset)");
+        Line("{");
+        _indent++;
+        Line("var directionCount = GetOnnxDirectionCount(direction);");
+        Line("var sequenceLength = input.shape[0];");
+        Line("var batchSize = input.shape[1];");
+        Line("var outputsByDirection = new " + TORCH_TENSOR_TYPE + "[directionCount][];");
+        Line("var finalHidden = new " + TORCH_TENSOR_TYPE + "[directionCount];");
+        Line("for (var directionIndex = 0; directionIndex < directionCount; directionIndex++)");
+        Line("{");
+        _indent++;
+        Line("var reverse = IsOnnxDirectionReversed(direction, directionIndex);");
+        Line("var inputWeights = weights.select(0, directionIndex);");
+        Line("var recurrent = recurrentWeights.select(0, directionIndex);");
+        Line("var directionBias = bias is null ? torch.zeros(new long[] { directionCount, 6 * hiddenSize }, dtype: input.dtype, device: input.device).select(0, directionIndex) : bias.select(0, directionIndex);");
+        Line("var inputBias = directionBias.narrow(0, 0, 3 * hiddenSize);");
+        Line("var recurrentBias = directionBias.narrow(0, 3 * hiddenSize, 3 * hiddenSize);");
+        Line("var hidden = initialHidden is null ? torch.zeros(new long[] { directionCount, batchSize, hiddenSize }, dtype: input.dtype, device: input.device).select(0, directionIndex) : initialHidden.select(0, directionIndex);");
+        Line("var sequenceOutputs = new " + TORCH_TENSOR_TYPE + "[(int)sequenceLength];");
+        Line("for (long step = 0; step < sequenceLength; step++)");
+        Line("{");
+        _indent++;
+        Line("var timeIndex = reverse ? sequenceLength - step - 1 : step;");
+        Line("var currentInput = input.select(0, timeIndex);");
+        Line("var inputGates = torch.matmul(currentInput, inputWeights.transpose(0, 1)) + inputBias;");
+        Line("var recurrentGates = torch.matmul(hidden, recurrent.transpose(0, 1)) + recurrentBias;");
+        Line("var updateGate = torch.sigmoid(inputGates.narrow(1, 0, hiddenSize) + recurrentGates.narrow(1, 0, hiddenSize));");
+        Line("var resetGate = torch.sigmoid(inputGates.narrow(1, hiddenSize, hiddenSize) + recurrentGates.narrow(1, hiddenSize, hiddenSize));");
+        Line("var candidateInput = inputGates.narrow(1, 2 * hiddenSize, hiddenSize);");
+        Line("var candidateRecurrent = recurrentGates.narrow(1, 2 * hiddenSize, hiddenSize);");
+        Line("var candidate = linearBeforeReset != 0 ? torch.tanh(candidateInput + resetGate * candidateRecurrent) : torch.tanh(candidateInput + torch.matmul(resetGate * hidden, recurrent.narrow(0, 2 * hiddenSize, hiddenSize).transpose(0, 1)) + recurrentBias.narrow(0, 2 * hiddenSize, hiddenSize));");
+        Line("var nextHidden = (1 - updateGate) * candidate + updateGate * hidden;");
+        Line("if (sequenceLengths is null) hidden = nextHidden; else hidden = torch.where((sequenceLengths > timeIndex).unsqueeze(1), nextHidden, hidden);");
+        Line("sequenceOutputs[(int)timeIndex] = hidden;");
+        _indent--;
+        Line("}");
+        Line("outputsByDirection[directionIndex] = sequenceOutputs;");
+        Line("finalHidden[directionIndex] = hidden;");
+        _indent--;
+        Line("}");
+        Line("var directionSequences = outputsByDirection.Select(sequence => torch.stack(sequence, 0)).ToArray();");
+        Line("var sequenceOutput = torch.stack(directionSequences, 1);");
+        Line("return new[] { sequenceOutput, torch.stack(finalHidden, 0) };");
+        _indent--;
+        Line("}");
+    }
+
+    private void PrintNeuralOperatorHelpers()
+    {
+        var operationNames = _tree.Operations.OfType<CompilerOnnxStep>()
+            .Select(static operation => operation.Node.OpType)
+            .ToHashSet(StringComparer.Ordinal);
+
+        if (operationNames.Contains("ReduceMax"))
+        {
+            PrintReductionTensorHelper(
+                name: "ReduceMax",
+                reductionMethod: "max",
+                resultSelector: ".values"
+            );
+        }
+
+        if (operationNames.Contains("ReduceMean"))
+        {
+            PrintReductionTensorHelper(
+                name: "ReduceMean",
+                reductionMethod: "mean",
+                resultSelector: string.Empty
+            );
+        }
+
+        if (operationNames.Contains("TopK"))
+        {
+            PrintTopKTensorHelper();
+        }
+
+        if (operationNames.Contains("Resize"))
+        {
+            PrintResizeTensorHelper();
+        }
+
+        if (operationNames.Contains("Pad"))
+        {
+            PrintPadTensorHelper();
+        }
+
+        if (operationNames.Contains("ScatterND"))
+        {
+            PrintScatterNdTensorHelper();
+        }
+
+        if (operationNames.Contains("PRelu"))
+        {
+            Line();
+            Line($"private static {TORCH_TENSOR_TYPE} PReluTensor({TORCH_TENSOR_TYPE} input, {TORCH_TENSOR_TYPE} slope) => torch.where(torch.ge(input, 0), input, input * slope);");
+        }
+    }
+
+    private void PrintReductionTensorHelper(string name, string reductionMethod, string resultSelector)
+    {
+        Line();
+        Line($"private static {TORCH_TENSOR_TYPE} {name}Tensor(");
+        _indent++;
+        Line($"{TORCH_TENSOR_TYPE} input,");
+        Line($"{TORCH_TENSOR_TYPE} axes,");
+        Line("bool keepDims,");
+        Line("bool noopWithEmptyAxes");
+        _indent--;
+        Line(")");
+        Line("{");
+        _indent++;
+        Line($"return {name}Tensor(");
+        _indent++;
+        Line("input: input,");
+        Line("axes: axes.data<long>().ToArray(),");
+        Line("keepDims: keepDims,");
+        Line("noopWithEmptyAxes: noopWithEmptyAxes");
+        _indent--;
+        Line(");");
+        _indent--;
+        Line("}");
+
+        Line();
+        Line($"private static {TORCH_TENSOR_TYPE} {name}Tensor(");
+        _indent++;
+        Line($"{TORCH_TENSOR_TYPE} input,");
+        Line("long[]? axes,");
+        Line("bool keepDims,");
+        Line("bool noopWithEmptyAxes");
+        _indent--;
+        Line(")");
+        Line("{");
+        _indent++;
+        Line("if (noopWithEmptyAxes && axes is { Length: 0 })");
+        Line("{");
+        _indent++;
+        Line("return input;");
+        _indent--;
+        Line("}");
+        Line("var reducedAxes = axes is null || axes.Length == 0");
+        _indent++;
+        Line("? Enumerable.Range(0, input.shape.Length)");
+        Line(".Select(static axis => (long)axis)");
+        Line(".ToArray()");
+        Line(": axes.Select(axis => axis < 0 ? axis + input.shape.Length : axis)");
+        Line(".ToArray();");
+        _indent--;
+        Line("var result = input;");
+        var axisArgument = reductionMethod == "max"
+            ? "axis"
+            : "new long[] { axis }";
+
+        Line("foreach (var axis in reducedAxes.OrderByDescending(static axis => axis))");
+        Line("{");
+        _indent++;
+        Line($"result = result.{reductionMethod}({axisArgument}, keepdim: keepDims){resultSelector};");
+        _indent--;
+        Line("}");
+        Line("return result;");
+        _indent--;
+        Line("}");
+    }
+
+    private void PrintTopKTensorHelper()
+    {
+        Line();
+        Line($"private static {TORCH_TENSOR_TYPE}[] TopKTensor(");
+        _indent++;
+        Line($"{TORCH_TENSOR_TYPE} input,");
+        Line($"{TORCH_TENSOR_TYPE} k,");
+        Line("long axis,");
+        Line("bool largest,");
+        Line("bool sorted");
+        _indent--;
+        Line(")");
+        Line("{");
+        _indent++;
+        Line("var count = checked((int)k.data<long>().ToArray()[0]);");
+        Line("var results = input.topk(");
+        _indent++;
+        Line("k: count,");
+        Line("dim: checked((int)axis),");
+        Line("largest: largest,");
+        Line("sorted: sorted");
+        _indent--;
+        Line(");");
+        Line($"var result = new {TORCH_TENSOR_TYPE}[] {{ results.values, results.indexes }};");
+        Line("return result;");
+        _indent--;
+        Line("}");
+    }
+
+    private void PrintResizeTensorHelper()
+    {
+        Line();
+        Line($"private static {TORCH_TENSOR_TYPE} ResizeTensor(");
+        _indent++;
+        Line($"{TORCH_TENSOR_TYPE} input,");
+        Line($"{TORCH_TENSOR_TYPE}? scales,");
+        Line($"{TORCH_TENSOR_TYPE}? sizes,");
+        Line("string mode,");
+        Line("string coordinateTransformationMode");
+        _indent--;
+        Line(")");
+        Line("{");
+        _indent++;
+        Line("if (coordinateTransformationMode is not (\"asymmetric\" or \"half_pixel\" or \"pytorch_half_pixel\"))");
+        Line("{");
+        _indent++;
+        Line("throw new NotSupportedException($\"Unsupported Resize coordinate_transformation_mode '{coordinateTransformationMode}'.\");");
+        _indent--;
+        Line("}");
+        Line("var interpolationMode = mode switch");
+        Line("{");
+        _indent++;
+        Line("\"nearest\" => torch.InterpolationMode.Nearest,");
+        Line("\"linear\" => input.shape.Length switch");
+        Line("{");
+        _indent++;
+        Line("3 => torch.InterpolationMode.Linear,");
+        Line("4 => torch.InterpolationMode.Bilinear,");
+        Line("5 => torch.InterpolationMode.Trilinear,");
+        Line("_ => throw new NotSupportedException($\"Resize linear mode requires rank 3, 4, or 5 input. Got rank {input.shape.Length}.\"),");
+        _indent--;
+        Line("},");
+        Line("\"cubic\" => torch.InterpolationMode.Bicubic,");
+        Line("_ => throw new NotSupportedException($\"Unsupported Resize mode '{mode}'.\"),");
+        _indent--;
+        Line("};");
+        Line("long[] outputSizes = [];");
+        Line("double[] outputScales = [];");
+        Line("if (sizes is not null)");
+        Line("{");
+        _indent++;
+        Line("var rawSizes = sizes.data<long>().ToArray();");
+        Line("outputSizes = rawSizes.Length == input.shape.Length ? rawSizes.Skip(2).ToArray() : rawSizes;");
+        _indent--;
+        Line("}");
+        Line("else if (scales is not null)");
+        Line("{");
+        _indent++;
+        Line("var rawScales = scales.to(torch.ScalarType.Float64).data<double>().ToArray();");
+        Line("outputScales = rawScales.Length == input.shape.Length ? rawScales.Skip(2).ToArray() : rawScales;");
+        _indent--;
+        Line("}");
+        Line("else");
+        Line("{");
+        _indent++;
+        Line("throw new InvalidOperationException(\"Resize requires scales or sizes.\");");
+        _indent--;
+        Line("}");
+        Line("bool? alignCorners = coordinateTransformationMode == \"pytorch_half_pixel\"");
+        _indent++;
+        Line("&& mode is \"linear\" or \"cubic\"");
+        Line("? false");
+        Line(": null;");
+        _indent--;
+        Line("return torch.nn.functional.interpolate(");
+        _indent++;
+        Line("x: input,");
+        Line("size: outputSizes,");
+        Line("scale_factor: outputScales,");
+        Line("mode: interpolationMode,");
+        Line("align_corners: alignCorners,");
+        Line("recompute_scale_factor: false,");
+        Line("antialias: false");
+        _indent--;
+        Line(");");
+        _indent--;
+        Line("}");
+    }
+
+    private void PrintPadTensorHelper()
+    {
+        Line();
+        Line($"private static {TORCH_TENSOR_TYPE} PadTensor(");
+        _indent++;
+        Line($"{TORCH_TENSOR_TYPE} input,");
+        Line($"{TORCH_TENSOR_TYPE} pads,");
+        Line($"{TORCH_TENSOR_TYPE}? constantValue,");
+        Line("string mode");
+        _indent--;
+        Line(")");
+        Line("{");
+        _indent++;
+        Line("var rawPads = pads.data<long>().ToArray();");
+        Line("var rank = rawPads.Length / 2;");
+        Line("var torchPads = new global::System.Collections.Generic.List<long>(rawPads.Length);");
+        Line("for (var axis = rank - 1; axis >= 0; axis--)");
+        Line("{");
+        _indent++;
+        Line("torchPads.Add(rawPads[axis]);");
+        Line("torchPads.Add(rawPads[axis + rank]);");
+        _indent--;
+        Line("}");
+        Line("var paddingMode = mode switch");
+        Line("{");
+        _indent++;
+        Line("\"constant\" => global::TorchSharp.PaddingModes.Constant,");
+        Line("\"reflect\" => global::TorchSharp.PaddingModes.Reflect,");
+        Line("\"edge\" or \"replicate\" => global::TorchSharp.PaddingModes.Replicate,");
+        Line("\"circular\" => global::TorchSharp.PaddingModes.Circular,");
+        Line("_ => throw new NotSupportedException($\"Unsupported Pad mode '{mode}'.\"),");
+        _indent--;
+        Line("};");
+        Line("var value = constantValue is null");
+        _indent++;
+        Line("? 0.0");
+        Line(": Convert.ToDouble(constantValue.cpu().item<double>());");
+        _indent--;
+        Line("return torch.nn.functional.pad(");
+        _indent++;
+        Line("input: input,");
+        Line("pad: torchPads.ToArray(),");
+        Line("mode: paddingMode,");
+        Line("value: value");
+        _indent--;
+        Line(");");
+        _indent--;
+        Line("}");
+    }
+
+    private void PrintScatterNdTensorHelper()
+    {
+        Line();
+        Line($"private static {TORCH_TENSOR_TYPE} ScatterNdTensor(");
+        _indent++;
+        Line($"{TORCH_TENSOR_TYPE} data,");
+        Line($"{TORCH_TENSOR_TYPE} indices,");
+        Line($"{TORCH_TENSOR_TYPE} updates,");
+        Line("string reduction");
+        _indent--;
+        Line(")");
+        Line("{");
+        _indent++;
+        Line("if (reduction != \"none\")");
+        Line("{");
+        _indent++;
+        Line("throw new NotSupportedException($\"ScatterND reduction '{reduction}' is unsupported.\");");
+        _indent--;
+        Line("}");
+        Line("using var cpuIndices = indices.to(torch.ScalarType.Int64).cpu();");
+        Line("var indexShape = cpuIndices.shape;");
+        Line("if (indexShape.Length == 0)");
+        Line("{");
+        _indent++;
+        Line("throw new InvalidOperationException(\"ScatterND indices must have rank at least one.\");");
+        _indent--;
+        Line("}");
+        Line("var tupleLength = checked((int)indexShape[^1]);");
+        Line("if (tupleLength <= 0 || tupleLength > data.shape.Length)");
+        Line("{");
+        _indent++;
+        Line("throw new InvalidOperationException(\"ScatterND index tuple length is outside the data rank.\");");
+        _indent--;
+        Line("}");
+        Line("var updateCount = indexShape.Aggregate(1L, static (count, dimension) => count * dimension) / tupleLength;");
+        Line("var sliceSize = data.shape.Skip(tupleLength).Aggregate(1L, static (count, dimension) => count * dimension);");
+        Line("var strides = new long[data.shape.Length];");
+        Line("var stride = 1L;");
+        Line("for (var axis = data.shape.Length - 1; axis >= 0; axis--)");
+        Line("{");
+        _indent++;
+        Line("strides[axis] = stride;");
+        Line("stride *= data.shape[axis];");
+        _indent--;
+        Line("}");
+        Line("var rawIndices = cpuIndices.data<long>().ToArray();");
+        Line("var offsets = new long[checked((int)(updateCount * sliceSize))];");
+        Line("for (var update = 0L; update < updateCount; update++)");
+        Line("{");
+        _indent++;
+        Line("var baseOffset = 0L;");
+        Line("for (var axis = 0; axis < tupleLength; axis++)");
+        Line("{");
+        _indent++;
+        Line("var indexOffset = checked((int)(update * tupleLength + axis));");
+        Line("var index = rawIndices[indexOffset];");
+        Line("if (index < 0)");
+        Line("{");
+        _indent++;
+        Line("index += data.shape[axis];");
+        _indent--;
+        Line("}");
+        Line("if (index < 0 || index >= data.shape[axis])");
+        Line("{");
+        _indent++;
+        Line("throw new IndexOutOfRangeException(\"ScatterND index is outside the corresponding dimension.\");");
+        _indent--;
+        Line("}");
+        Line("baseOffset += index * strides[axis];");
+        _indent--;
+        Line("}");
+        Line("for (var offset = 0L; offset < sliceSize; offset++)");
+        Line("{");
+        _indent++;
+        Line("var targetOffset = checked((int)(update * sliceSize + offset));");
+        Line("offsets[targetOffset] = baseOffset + offset;");
+        _indent--;
+        Line("}");
+        _indent--;
+        Line("}");
+        Line("var result = data.clone();");
+        Line("using var flatResult = result.reshape(-1);");
+        Line("using var offsetTensor = torch.tensor(");
+        _indent++;
+        Line("dataArray: offsets,");
+        Line("dimensions: new long[] { offsets.LongLength },");
+        Line("dtype: torch.ScalarType.Int64,");
+        Line("device: data.device");
+        _indent--;
+        Line(");");
+        Line("using var flatUpdates = updates.reshape(-1).to(data.device);");
+        Line("flatResult.scatter_(0L, offsetTensor, flatUpdates);");
+        Line("return result;");
+        _indent--;
+        Line("}");
+    }
+
     private void PrintForwardMethod()
     {
         Line();
@@ -3109,6 +3578,30 @@ internal sealed class CSharpSourcePrinter
         Line("}");
     }
 
+    private void PrintOperationAssignment(string variableName, string expression)
+    {
+        var expressionLines = expression.Split(
+            new[] { Environment.NewLine },
+            StringSplitOptions.None
+        );
+        if (expressionLines.Length == 1)
+        {
+            Line($"var {variableName} = {expression};");
+            return;
+        }
+
+        Line($"var {variableName} = {expressionLines[0]}");
+        _indent++;
+        for (var index = 1; index < expressionLines.Length - 1; index++)
+        {
+            Line(expressionLines[index]);
+        }
+
+        _indent--;
+        var closingLine = expressionLines[expressionLines.Length - 1];
+        Line($"{closingLine};");
+    }
+
     private bool PrintOperations()
     {
         foreach (var operation in _tree.Operations)
@@ -3132,18 +3625,27 @@ internal sealed class CSharpSourcePrinter
                 var expression = mapping.PrintTorchSharp(printableOperation, printContext);
                 if (mappedOperation.Outputs.Count == 1)
                 {
-                    Line($"var {CompilerCSharpNaming.Identifier(mappedOperation.Outputs[0].Name)} = {expression};");
+                    PrintOperationAssignment(
+                        variableName: CompilerCSharpNaming.Identifier(mappedOperation.Outputs[0].Name),
+                        expression: expression
+                    );
                 }
                 else if (mappedOperation.Node.OpType is not ("If" or "Loop")
                     && mappedOperation.Outputs.Count > 1
                     && mappedOperation.Outputs.Skip(1).All(output => !printContext.IsValueUsed(output.Name)))
                 {
-                    Line($"var {CompilerCSharpNaming.Identifier(mappedOperation.Outputs[0].Name)} = {expression};");
+                    PrintOperationAssignment(
+                        variableName: CompilerCSharpNaming.Identifier(mappedOperation.Outputs[0].Name),
+                        expression: expression
+                    );
                 }
                 else
                 {
                     var resultsName = CompilerCSharpNaming.Identifier($"__{mappedOperation.Outputs[0].Name}_outputs");
-                    Line($"var {resultsName} = {expression};");
+                    PrintOperationAssignment(
+                        variableName: resultsName,
+                        expression: expression
+                    );
                     for (var index = 0; index < mappedOperation.Outputs.Count; index++)
                     {
                         Line($"var {CompilerCSharpNaming.Identifier(mappedOperation.Outputs[index].Name)} = {resultsName}[{index}];");

@@ -1,4 +1,4 @@
-﻿namespace Onnxify.Compiler.Operators
+namespace Onnxify.Compiler.Operators
 {
     internal static class CompilerTypedNodeFactory
     {
@@ -228,6 +228,121 @@
                         }
                     );
                 },
+                [typeof(Onnxify.GatherElements)] = static (name, inputs, outputs, attributes) => new Onnxify.GatherElements(name, new Onnxify.GatherElementsInputOutputOptions
+                {
+                    Data = inputs[0] ?? throw new InvalidOperationException("Missing data"),
+                    Indices = inputs[1] ?? throw new InvalidOperationException("Missing indices"),
+                    Axis = GetAttribute<long>(attributes, "axis") ?? 0L,
+                    Output = outputs[0] ?? throw new InvalidOperationException("Missing output"),
+                }),
+                [typeof(Onnxify.ReduceMax)] = static (name, inputs, outputs, attributes) => new Onnxify.ReduceMax(name, new Onnxify.ReduceMaxInputOutputOptions
+                {
+                    Data = inputs[0] ?? throw new InvalidOperationException("Missing data"),
+                    Axes = inputs.Count > 1 && !string.IsNullOrEmpty(inputs[1]?.Name) ? inputs[1] : null,
+                    Keepdims = GetAttribute<long>(attributes, "keepdims") ?? 1L,
+                    NoopWithEmptyAxes = GetAttribute<long>(attributes, "noop_with_empty_axes") ?? 0L,
+                    Reduced = outputs[0] ?? throw new InvalidOperationException("Missing reduced output"),
+                }),
+                [typeof(Onnxify.ReduceMean)] = static (name, inputs, outputs, attributes) => new Onnxify.ReduceMean(name, new Onnxify.ReduceMeanInputOutputOptions
+                {
+                    Data = inputs[0] ?? throw new InvalidOperationException("Missing data"),
+                    Axes = inputs.Count > 1 && !string.IsNullOrEmpty(inputs[1]?.Name) ? inputs[1] : null,
+                    Keepdims = GetAttribute<long>(attributes, "keepdims") ?? 1L,
+                    NoopWithEmptyAxes = GetAttribute<long>(attributes, "noop_with_empty_axes") ?? 0L,
+                    Reduced = outputs[0] ?? throw new InvalidOperationException("Missing reduced output"),
+                }),
+                [typeof(Onnxify.TopK)] = static (name, inputs, outputs, attributes) => new Onnxify.TopK(name, new Onnxify.TopKInputOutputOptions
+                {
+                    X = inputs[0] ?? throw new InvalidOperationException("Missing X"),
+                    K = inputs[1] ?? throw new InvalidOperationException("Missing K"),
+                    Axis = GetAttribute<long>(attributes, "axis") ?? -1L,
+                    Largest = GetAttribute<long>(attributes, "largest") ?? 1L,
+                    Sorted = GetAttribute<long>(attributes, "sorted") ?? 1L,
+                    Values = outputs[0] ?? throw new InvalidOperationException("Missing values output"),
+                    Indices = outputs[1] ?? throw new InvalidOperationException("Missing indices output"),
+                }),
+                [typeof(Onnxify.Resize)] = static (name, inputs, outputs, attributes) => new Onnxify.Resize(name, new Onnxify.ResizeInputOutputOptions
+                {
+                    X = inputs[0] ?? throw new InvalidOperationException("Missing X"),
+                    Roi = inputs.Count > 1 && !string.IsNullOrEmpty(inputs[1]?.Name) ? inputs[1] : null,
+                    Scales = inputs.Count > 2 && !string.IsNullOrEmpty(inputs[2]?.Name) ? inputs[2] : null,
+                    Sizes = inputs.Count > 3 && !string.IsNullOrEmpty(inputs[3]?.Name) ? inputs[3] : null,
+                    Antialias = GetAttribute<long>(attributes, "antialias") ?? 0L,
+                    Axes = GetReferenceAttribute<long[]>(attributes, "axes"),
+                    CoordinateTransformationMode = GetReferenceAttribute<string>(attributes, "coordinate_transformation_mode") ?? "half_pixel",
+                    CubicCoeffA = GetAttribute<float>(attributes, "cubic_coeff_a") ?? -0.75f,
+                    ExcludeOutside = GetAttribute<long>(attributes, "exclude_outside") ?? 0L,
+                    ExtrapolationValue = GetAttribute<float>(attributes, "extrapolation_value") ?? 0f,
+                    KeepAspectRatioPolicy = GetReferenceAttribute<string>(attributes, "keep_aspect_ratio_policy") ?? "stretch",
+                    Mode = GetReferenceAttribute<string>(attributes, "mode") ?? "nearest",
+                    NearestMode = GetReferenceAttribute<string>(attributes, "nearest_mode") ?? "round_prefer_floor",
+                    Y = outputs[0] ?? throw new InvalidOperationException("Missing Y"),
+                }),
+                [typeof(Onnxify.Pad)] = static (name, inputs, outputs, attributes) => new Onnxify.Pad(name, new Onnxify.PadInputOutputOptions
+                {
+                    Data = inputs[0] ?? throw new InvalidOperationException("Missing data"),
+                    Pads = inputs.Count > 1 && inputs[1] is { Name.Length: > 0 } padInput ? padInput : throw new InvalidOperationException("Missing pads"),
+                    ConstantValue = inputs.Count > 2 && !string.IsNullOrEmpty(inputs[2]?.Name) ? inputs[2] : null,
+                    Axes = inputs.Count > 3 && !string.IsNullOrEmpty(inputs[3]?.Name) ? inputs[3] : null,
+                    Mode = GetReferenceAttribute<string>(attributes, "mode") ?? "constant",
+                    Output = outputs[0] ?? throw new InvalidOperationException("Missing output"),
+                }),
+                [typeof(Onnxify.ScatterND)] = static (name, inputs, outputs, attributes) => new Onnxify.ScatterND(name, new Onnxify.ScatterNDInputOutputOptions
+                {
+                    Data = inputs[0] ?? throw new InvalidOperationException("Missing data"),
+                    Indices = inputs[1] ?? throw new InvalidOperationException("Missing indices"),
+                    Updates = inputs[2] ?? throw new InvalidOperationException("Missing updates"),
+                    Reduction = GetReferenceAttribute<string>(attributes, "reduction") ?? "none",
+                    Output = outputs[0] ?? throw new InvalidOperationException("Missing output"),
+                }),
+                [typeof(Onnxify.BatchNormalization)] = static (name, inputs, outputs, attributes) => new Onnxify.BatchNormalization(name, new Onnxify.BatchNormalizationInputOutputOptions
+                {
+                    X = inputs[0] ?? throw new InvalidOperationException("Missing X"),
+                    Scale = inputs[1] ?? throw new InvalidOperationException("Missing scale"),
+                    B = inputs[2] ?? throw new InvalidOperationException("Missing B"),
+                    InputMean = inputs[3] ?? throw new InvalidOperationException("Missing input mean"),
+                    InputVar = inputs[4] ?? throw new InvalidOperationException("Missing input variance"),
+                    Epsilon = GetAttribute<float>(attributes, "epsilon") ?? 1e-5f,
+                    Momentum = GetAttribute<float>(attributes, "momentum") ?? 0.9f,
+                    TrainingMode = GetAttribute<long>(attributes, "training_mode") ?? 0L,
+                    Y = outputs[0] ?? throw new InvalidOperationException("Missing Y"),
+                    RunningMean = outputs.Count > 1 && !string.IsNullOrEmpty(outputs[1]?.Name) ? outputs[1] : null,
+                    RunningVar = outputs.Count > 2 && !string.IsNullOrEmpty(outputs[2]?.Name) ? outputs[2] : null,
+                }),
+                [typeof(Onnxify.ConvTranspose)] = static (name, inputs, outputs, attributes) => new Onnxify.ConvTranspose(name, new Onnxify.ConvTransposeInputOutputOptions
+                {
+                    X = inputs[0] ?? throw new InvalidOperationException("Missing X"),
+                    W = inputs[1] ?? throw new InvalidOperationException("Missing W"),
+                    B = inputs.Count > 2 && !string.IsNullOrEmpty(inputs[2]?.Name) ? inputs[2] : null,
+                    AutoPad = GetReferenceAttribute<string>(attributes, "auto_pad") ?? "NOTSET",
+                    Dilations = GetReferenceAttribute<long[]>(attributes, "dilations"),
+                    Group = GetAttribute<long>(attributes, "group") ?? 1L,
+                    KernelShape = GetReferenceAttribute<long[]>(attributes, "kernel_shape"),
+                    OutputPadding = GetReferenceAttribute<long[]>(attributes, "output_padding"),
+                    OutputShape = GetReferenceAttribute<long[]>(attributes, "output_shape"),
+                    Pads = GetReferenceAttribute<long[]>(attributes, "pads"),
+                    Strides = GetReferenceAttribute<long[]>(attributes, "strides"),
+                    Y = outputs[0] ?? throw new InvalidOperationException("Missing Y"),
+                }),
+                [typeof(Onnxify.GRU)] = static (name, inputs, outputs, attributes) => new Onnxify.GRU(name, new Onnxify.GRUInputOutputOptions
+                {
+                    X = inputs[0] ?? throw new InvalidOperationException("Missing X"),
+                    W = inputs[1] ?? throw new InvalidOperationException("Missing W"),
+                    R = inputs[2] ?? throw new InvalidOperationException("Missing R"),
+                    B = inputs.Count > 3 && !string.IsNullOrEmpty(inputs[3]?.Name) ? inputs[3] : null,
+                    SequenceLens = inputs.Count > 4 && !string.IsNullOrEmpty(inputs[4]?.Name) ? inputs[4] : null,
+                    InitialH = inputs.Count > 5 && !string.IsNullOrEmpty(inputs[5]?.Name) ? inputs[5] : null,
+                    ActivationAlpha = GetReferenceAttribute<float[]>(attributes, "activation_alpha"),
+                    ActivationBeta = GetReferenceAttribute<float[]>(attributes, "activation_beta"),
+                    Activations = GetReferenceAttribute<string[]>(attributes, "activations"),
+                    Clip = GetAttribute<float>(attributes, "clip"),
+                    Direction = GetReferenceAttribute<string>(attributes, "direction") ?? "forward",
+                    HiddenSize = GetAttribute<long>(attributes, "hidden_size"),
+                    Layout = GetAttribute<long>(attributes, "layout") ?? 0L,
+                    LinearBeforeReset = GetAttribute<long>(attributes, "linear_before_reset") ?? 0L,
+                    Y = outputs.Count > 0 && !string.IsNullOrEmpty(outputs[0]?.Name) ? outputs[0] : null,
+                    YH = outputs.Count > 1 && !string.IsNullOrEmpty(outputs[1]?.Name) ? outputs[1] : null,
+                }),
                 [typeof(Onnxify.Cos)] = static (name, inputs, outputs, onnxAttributes) =>
                 {
                     var attributes = onnxAttributes.ToDictionary(attribute => attribute.Name, attribute => attribute.GetValue(), StringComparer.Ordinal);

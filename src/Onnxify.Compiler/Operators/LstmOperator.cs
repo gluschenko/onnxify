@@ -58,7 +58,7 @@ internal sealed class LstmOperator : CompilerOperator<Onnxify.LSTM>
         }
 
         var direction = arguments.Count > 5 ? ReadString(arguments[5], context, "LSTM direction") : "forward";
-        if (direction is not ("forward" or "reverse" or "bidirectional"))
+        if (!CompilerRecurrentDirection.IsSupported(direction))
         {
             throw context.Unsupported(arguments.Count > 5 ? arguments[5] : expression,
                 "LSTM direction must be 'forward', 'reverse', or 'bidirectional'.");
@@ -105,7 +105,7 @@ internal sealed class LstmOperator : CompilerOperator<Onnxify.LSTM>
         var inputForget = AttributeValue<long>(node, "input_forget", 0L);
         var layout = AttributeValue<long>(node, "layout", 0L);
         var clip = AttributeValue<float?>(node, "clip", null);
-        if (hiddenSize <= 0 || direction is not ("forward" or "reverse" or "bidirectional")
+        if (hiddenSize <= 0 || !CompilerRecurrentDirection.IsSupported(direction)
             || layout != 0 || clip is not null
             || AttributeValue<string[]>(node, "activations", []).Length != 0
             || AttributeValue<float[]>(node, "activation_alpha", []).Length != 0
@@ -116,8 +116,22 @@ internal sealed class LstmOperator : CompilerOperator<Onnxify.LSTM>
         }
 
         var bias = inputs.Length > 3 ? inputs[3] : "null";
-        var expression = $"RunOnnxLstm({inputs[0]}, {inputs[1]}, {inputs[2]}, {bias}, {hiddenSize}L, \"{direction}\", {inputForget}L)";
-        return node.Outputs.Count == 1 ? expression + "[0]" : expression;
+        var expression = CompilerTorchSharpCall.Format(
+            methodName: "RunOnnxLstm",
+            arguments:
+            [
+                $"input: {inputs[0]}",
+                $"weights: {inputs[1]}",
+                $"recurrentWeights: {inputs[2]}",
+                $"bias: {bias}",
+                $"hiddenSize: {hiddenSize}L",
+                $"direction: \"{direction}\"",
+                $"inputForget: {inputForget}L",
+            ]
+        );
+        var result = node.Outputs.Count == 1 ? expression + "[0]" : expression;
+
+        return result;
     }
 
     public override string PrintTorchSharp(
@@ -134,7 +148,7 @@ internal sealed class LstmOperator : CompilerOperator<Onnxify.LSTM>
     public override string? ValidateOnnxNode(OnnxNode node, IReadOnlyDictionary<string, CompilerType> knownTypes)
     {
         var direction = AttributeValue<string>(node, "direction", "forward");
-        if (direction is not ("forward" or "reverse" or "bidirectional"))
+        if (!CompilerRecurrentDirection.IsSupported(direction))
         {
             return $"ONNX LSTM direction '{direction}' is not supported.";
         }

@@ -168,7 +168,7 @@ internal sealed class CastOperator() : UnaryOperator<Onnxify.Cast>("Cast", "to_t
                 CompilerDiagnosticStage.Emit,
                 span),
         };
-        return $"{node.Inputs[0].Name}.to_type(torch.ScalarType.{typeName})";
+        return $"{CompilerCSharpNaming.Identifier(node.Inputs[0].Name)}.to_type(torch.ScalarType.{typeName})";
     }
 
 }

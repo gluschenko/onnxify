@@ -1,6 +1,3 @@
-using System.Runtime.Loader;
-using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.OnnxRuntime.Tensors;
 using Onnxify;
@@ -12,22 +9,25 @@ public sealed class RepositoryAssetRoundTripTests
 {
     public static IEnumerable<object[]> RepositoryModels =>
     [
-        ["mobilenet_v2_1.4_224.onnx"],
-        ["yolo26s.onnx"],
+        ["mobilenet_v2_1.4_224.onnx", 224L, Array.Empty<string>(), Array.Empty<string>()],
+        ["yolo26s.onnx", 640L, Array.Empty<string>(), new[] { "GatherElements", "ReduceMax", "Resize", "TopK" }],
+        ["gtcrn_simple.onnx", 1L, Array.Empty<string>(), new[] { "BatchNormalization", "ConvTranspose", "GRU", "Pad", "ReduceMean", "ScatterND" }],
     ];
 
     [Theory]
     [MemberData(nameof(RepositoryModels))]
-    public void RepositoryAssetRoundTripsThroughCompiler(string fileName)
+    public void RepositoryAssetRoundTripsThroughCompiler(
+        string fileName,
+        long dynamicSpatialDimensionSize,
+        string[] expectedUnsupportedOperators,
+        string[] expectedOperatorFamilies
+    )
     {
         var sourcePath = Path.Combine(AppContext.BaseDirectory, "Assets", fileName);
         Assert.True(File.Exists(sourcePath), $"Missing compiler round-trip fixture '{sourcePath}'.");
 
-        // Source: src/Onnxify.Tests/OnnxModelTests.cs
-        // (FromFile_WithMobileNetDuplicatedLogitsValueInfo_LoadsGraph and
-        // FromFile_WithYolo26sNoneDimension_LoadsExportsAndPrintsGraph).
-        // No direct ONNXScript converter test exists for these repository model fixtures;
-        // the compiler boundary is validated by core model reload and ONNX Runtime.
+        // Source: src/Onnxify.Tests/OnnxModelTests.cs model fixtures. No direct ONNXScript
+        // converter test exists for these repository models; parity is checked with ONNX Runtime.
         var original = OnnxModel.FromFile(
             sourcePath,
             new OnnxModelBaseOptions
@@ -40,14 +40,50 @@ public sealed class RepositoryAssetRoundTripTests
         Assert.True(
             imported.IsSuccess,
             FormatDiagnostics(imported.Diagnostics));
-        Assert.NotNull(imported.Value);
+        var tree = Assert.IsType<CompilerComputationTree>(imported.Value);
+        var actualUnsupportedOperators = tree.Operations
+            .OfType<CompilerOnnxStep>()
+            .Where(static operation => operation.Descriptor.Capability == CompilerOperationCapability.Unsupported)
+            .Select(static operation => operation.Descriptor.Name)
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(static name => name, StringComparer.Ordinal)
+            .ToArray();
+        var expectedUnsupportedOperatorNames = expectedUnsupportedOperators
+            .OrderBy(static name => name, StringComparer.Ordinal);
+        Assert.Equal(expectedUnsupportedOperatorNames, actualUnsupportedOperators);
+        var importedOperatorNames = tree.Operations
+            .OfType<CompilerOnnxStep>()
+            .Select(static operation => operation.Node.OpType)
+            .ToHashSet(StringComparer.Ordinal);
+        Assert.All(expectedOperatorFamilies, operatorName => Assert.Contains(operatorName, importedOperatorNames));
 
-        var emitted = Compiler.GenerateOnnx(imported.Value!);
+        if (fileName == "mobilenet_v2_1.4_224.onnx")
+        {
+            var operations = tree.Operations.OfType<CompilerOnnxStep>().ToArray();
+            Assert.Equal(100, operations.Length);
+            Assert.Equal(52, operations.Count(static operation => operation.Node is global::Onnxify.Conv));
+            Assert.Equal(35, operations.Count(static operation => operation.Node is global::Onnxify.Clip));
+            Assert.Single(operations, static operation => operation.Node is global::Onnxify.GlobalAveragePool);
+        }
+
+        var compiled = global::Onnxify.TorchSharp.TorchSharpModuleCompiler.Compile(tree);
+        if (expectedUnsupportedOperators.Length == 0)
+        {
+            Assert.True(compiled.IsSuccess, FormatDiagnostics(compiled.Diagnostics));
+        }
+        else
+        {
+            Assert.False(compiled.IsSuccess, "Unsupported mappings should not generate a partial TorchSharp module.");
+            Assert.NotEmpty(compiled.Diagnostics);
+        }
+
+        var emitted = Compiler.GenerateOnnx(tree);
 
         Assert.True(
             emitted.IsSuccess,
             FormatDiagnostics(emitted.Diagnostics));
-        Assert.NotNull(emitted.Value);
+        var emittedModel = Assert.IsType<OnnxModel>(emitted.Value);
+        var inputValues = CreateModelInputs(tree.Inputs, dynamicSpatialDimensionSize);
 
         var roundTrippedPath = Path.Combine(
             Path.GetTempPath(),
@@ -55,7 +91,7 @@ public sealed class RepositoryAssetRoundTripTests
 
         try
         {
-            emitted.Value!.Save(roundTrippedPath, overwrite: true);
+            emittedModel.Save(roundTrippedPath, overwrite: true);
             var roundTripped = OnnxModel.FromFile(
                 roundTrippedPath,
                 new OnnxModelBaseOptions
@@ -84,6 +120,32 @@ public sealed class RepositoryAssetRoundTripTests
             using var session = new global::Microsoft.ML.OnnxRuntime.InferenceSession(roundTrippedPath);
             Assert.NotEmpty(session.InputMetadata);
             Assert.NotEmpty(session.OutputMetadata);
+            using var sourceSession = new InferenceSession(sourcePath);
+            using var sourceResults = sourceSession.Run(CreateOnnxInputs(inputValues));
+            using var roundTrippedResults = session.Run(CreateOnnxInputs(inputValues));
+            AssertModelOutputsClose(sourceResults, roundTrippedResults, tree.Outputs);
+
+            if (compiled.IsSuccess)
+            {
+                using var module = Assert.IsType<global::Onnxify.TorchSharp.CompiledTorchModule>(compiled.Value);
+                var torchInputs = CreateTorchInputs(inputValues);
+                try
+                {
+                    var torchOutputs = module.Forward(torchInputs);
+                    try
+                    {
+                        AssertModelOutputsClose(sourceResults, torchOutputs, tree.Outputs);
+                    }
+                    finally
+                    {
+                        DisposeTensors(torchOutputs.Values);
+                    }
+                }
+                finally
+                {
+                    DisposeTensors(torchInputs.Values);
+                }
+            }
         }
         finally
         {
@@ -99,7 +161,14 @@ public sealed class RepositoryAssetRoundTripTests
     {
         var sourcePath = Path.Combine(AppContext.BaseDirectory, "Assets", "bvlcalexnet-12-qdq.onnx");
         Assert.True(File.Exists(sourcePath), $"Missing compiler round-trip fixture '{sourcePath}'.");
-        var imported = Compiler.CreateTreeFromOnnx(sourcePath);
+        var originalModel = OnnxModel.FromFile(
+            sourcePath,
+            new OnnxModelBaseOptions
+            {
+                NodeTypeResolutionStrategy = NodeTypeResolutionStrategy.PreserveUntyped,
+            }
+        );
+        var imported = Compiler.CreateTreeFromOnnx(originalModel);
         Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
         var tree = Assert.IsType<CompilerComputationTree>(imported.Value);
         Assert.All(tree.Operations.OfType<CompilerOnnxStep>(), step =>
@@ -112,103 +181,171 @@ public sealed class RepositoryAssetRoundTripTests
             ModuleName = "generated-quantized-alexnet",
         });
         Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
-        Assert.Single(generated.Value!.OfType<SourceCodeFile>());
+        var generatedFiles = generated.Value
+            ?? throw new InvalidOperationException("The compiler reported success without returning generated files.");
+        Assert.Single(generatedFiles.OfType<SourceCodeFile>());
         Assert.True(generated.SourceCode().Length < 1_000_000, "Generated C# unexpectedly contains model-sized weight data.");
         Assert.Contains("OnnxModel.FromFile(weightsPath", generated.SourceCode(), StringComparison.Ordinal);
 
-        using var module = CompileGeneratedModule(generated.SourceCode(), sourcePath, "GeneratedQuantizedAlexNet");
-        var inputValues = Enumerable.Range(0, 3 * 224 * 224)
-            .Select(static index => (float)(Math.Sin(index * 0.017) * 0.75))
-            .ToArray();
-        var actual = ExecuteGeneratedModule(module, inputValues);
-        var expected = ExecuteOnnx(sourcePath, inputValues);
-        Assert.Equal(1000, actual.Length);
-        AssertOutputsClose(expected, actual);
-    }
-
-    [Fact]
-    public void MobileNetRoundTripsThroughGeneratedTorchSharpAndOnnxRuntime()
-    {
-        // Source: third_party/onnxscript/tests/function_libs/torch_lib/ops_test_data.py
-        // (clamp, nn.functional.conv2d, and nn.functional.avg_pool2d). GlobalAveragePool has no direct
-        // ONNXScript case in this table; its semantics follow the ONNX operator definition.
-        // Runtime semantics: third_party/onnxruntime/onnxruntime/test/providers/cpu/math/clip_test.cc (Clip),
-        // nn/conv_op_test.cc (Conv2D_1), and nn/pool_op_test.cc (GlobalAveragePool).
-        var sourcePath = Path.Combine(AppContext.BaseDirectory, "Assets", "mobilenet_v2_1.4_224.onnx");
-        var original = OnnxModel.FromFile(
-            sourcePath,
-            new OnnxModelBaseOptions
+        var moduleCompilation = global::Onnxify.TorchSharp.TorchSharpModuleCompiler.Compile(
+            generatedFiles,
+            originalModel,
+            new global::Onnxify.TorchSharp.TorchSharpModuleCompilationOptions
             {
-                NodeTypeResolutionStrategy = NodeTypeResolutionStrategy.PreserveUntyped,
-            });
-        var imported = Compiler.CreateTreeFromOnnx(sourcePath);
-
-        Assert.True(imported.IsSuccess, FormatDiagnostics(imported.Diagnostics));
-        var tree = Assert.IsType<CompilerComputationTree>(imported.Value);
-        var operations = tree.Operations.OfType<CompilerOnnxStep>().ToArray();
-        Assert.Equal(100, operations.Length);
-        Assert.All(
-            operations,
-            operation => Assert.NotEqual(CompilerOperationCapability.Unsupported, operation.Descriptor.Capability));
-        Assert.Equal(52, operations.Count(static operation => operation.Node is global::Onnxify.Conv));
-        Assert.Equal(35, operations.Count(static operation => operation.Node is global::Onnxify.Clip));
-        Assert.Single(operations, static operation => operation.Node is global::Onnxify.GlobalAveragePool);
-
-        var emitted = Compiler.GenerateOnnx(tree);
-        Assert.True(emitted.IsSuccess, FormatDiagnostics(emitted.Diagnostics));
-        var roundTrippedPath = Path.Combine(
-            Path.GetTempPath(),
-            $"onnxify-compiler-mobilenet-{Guid.NewGuid():N}.onnx");
-
+                ModuleTypeName = "Onnxify.GeneratedQuantizedAlexNet.GeneratedQuantizedAlexNet",
+                InputNames = tree.Inputs.Select(static input => input.Name).ToArray(),
+                OutputNames = tree.Outputs.Select(static output => output.Name).ToArray(),
+            }
+        );
+        Assert.True(moduleCompilation.IsSuccess, FormatDiagnostics(moduleCompilation.Diagnostics));
+        using var module = Assert.IsType<global::Onnxify.TorchSharp.CompiledTorchModule>(moduleCompilation.Value);
+        var inputs = CreateModelInputs(tree.Inputs, dynamicSpatialDimensionSize: 224, valueScale: 0.75f);
+        var torchInputs = CreateTorchInputs(inputs);
         try
         {
-            emitted.Value!.Save(roundTrippedPath, overwrite: true);
-            var roundTripped = OnnxModel.FromFile(
-                roundTrippedPath,
-                new OnnxModelBaseOptions
-                {
-                    NodeTypeResolutionStrategy = NodeTypeResolutionStrategy.PreserveUntyped,
-                });
-            Assert.Equal(
-                original.Graph.Inputs.Select(static value => value.Name),
-                roundTripped.Graph.Inputs.Select(static value => value.Name));
-            Assert.Equal(
-                original.Graph.Outputs.Select(static value => value.Name),
-                roundTripped.Graph.Outputs.Select(static value => value.Name));
-            Assert.Equal(original.Graph.Nodes.Select(NodeSignature), roundTripped.Graph.Nodes.Select(NodeSignature));
-            Assert.Equal(
-                original.Graph.Initializers.Select(static initializer => initializer.Name),
-                roundTripped.Graph.Initializers.Select(static initializer => initializer.Name));
-
-            var generated = Compiler.GenerateSourceCode(tree, new CompilerCSharpGenerationOptions
+            var actual = module.Forward(torchInputs);
+            try
             {
-                Namespace = "Onnxify.GeneratedMobileNetRoundTrip",
-                ClassName = "GeneratedMobileNetTorchModule",
-                ModuleName = "generated-mobilenet",
-            });
-            Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
-            Assert.Contains("torch.nn.functional.conv2d", generated.SourceCode(), StringComparison.Ordinal);
-            Assert.Contains(".clamp(", generated.SourceCode(), StringComparison.Ordinal);
-            Assert.Contains("torch.nn.functional.adaptive_avg_pool2d", generated.SourceCode(), StringComparison.Ordinal);
-
-            using var generatedModule = CompileGeneratedModule(generated.SourceCode(), sourcePath);
-            var inputValues = Enumerable.Range(0, 3 * 224 * 224)
-                .Select(static index => (float)(Math.Sin(index * 0.017) * 0.75))
-                .ToArray();
-            var torchSharpOutput = ExecuteGeneratedModule(generatedModule, inputValues);
-            var originalOutput = ExecuteOnnx(sourcePath, inputValues);
-            var roundTrippedOutput = ExecuteOnnx(roundTrippedPath, inputValues);
-
-            Assert.Equal(1001, torchSharpOutput.Length);
-            AssertOutputsClose(originalOutput, torchSharpOutput);
-            AssertOutputsClose(originalOutput, roundTrippedOutput);
+                using var session = new InferenceSession(sourcePath);
+                using var expected = session.Run(CreateOnnxInputs(inputs));
+                AssertModelOutputsClose(expected, actual, tree.Outputs);
+                Assert.Equal(1000, actual[tree.Outputs.Single().Name].data<float>().ToArray().Length);
+            }
+            finally
+            {
+                DisposeTensors(actual.Values);
+            }
         }
         finally
         {
-            if (File.Exists(roundTrippedPath))
+            DisposeTensors(torchInputs.Values);
+        }
+    }
+
+    private static List<RepositoryModelInput> CreateModelInputs(
+        IReadOnlyList<CompilerValue> inputs,
+        long dynamicSpatialDimensionSize,
+        float valueScale = 0.01f
+    )
+    {
+        var results = new List<RepositoryModelInput>(inputs.Count);
+        for (var inputIndex = 0; inputIndex < inputs.Count; inputIndex++)
+        {
+            var input = inputs[inputIndex];
+            var tensorType = Assert.IsType<CompilerTensorType>(input.Type);
+            Assert.Equal(CompilerElementType.Float32, tensorType.ElementType);
+            var dimensions = Assert.IsAssignableFrom<IReadOnlyList<CompilerDimension>>(tensorType.Dimensions);
+            var shape = dimensions
+                .Select((dimension, axis) => dimension is CompilerFixedDimension fixedDimension
+                    ? checked((int)fixedDimension.Value)
+                    : GetDynamicDimensionSize(axis, dimensions.Count, dynamicSpatialDimensionSize))
+                .ToArray();
+            var elementCount = checked((int)shape.Aggregate(
+                1L,
+                static (count, dimension) => checked(count * dimension)
+            ));
+            var values = Enumerable.Range(0, elementCount)
+                .Select(index => (float)(Math.Sin(index * 0.017 + inputIndex) * valueScale))
+                .ToArray();
+            results.Add(new RepositoryModelInput(input.Name, values, shape));
+        }
+
+        return results;
+    }
+
+    private static List<NamedOnnxValue> CreateOnnxInputs(IReadOnlyList<RepositoryModelInput> inputs)
+    {
+        return inputs
+            .Select(static input => NamedOnnxValue.CreateFromTensor(
+                input.Name,
+                new DenseTensor<float>(input.Values, input.Shape)
+            ))
+            .ToList();
+    }
+
+    private static Dictionary<string, global::TorchSharp.torch.Tensor> CreateTorchInputs(
+        IReadOnlyList<RepositoryModelInput> inputs
+    )
+    {
+        return inputs.ToDictionary(
+            static input => input.Name,
+            static input => global::TorchSharp.torch.tensor(
+                input.Values,
+                input.Shape.Select(static dimension => (long)dimension).ToArray(),
+                dtype: global::TorchSharp.torch.ScalarType.Float32
+            ),
+            StringComparer.Ordinal
+        );
+    }
+
+    private static void DisposeTensors(IEnumerable<global::TorchSharp.torch.Tensor> tensors)
+    {
+        foreach (var tensor in tensors)
+        {
+            tensor.Dispose();
+        }
+    }
+
+    private static int GetDynamicDimensionSize(int axis, int rank, long spatialDimensionSize)
+    {
+        return axis switch
+        {
+            0 => 1,
+            2 when rank >= 4 => checked((int)spatialDimensionSize),
+            3 when rank >= 4 => checked((int)spatialDimensionSize),
+            _ => 1,
+        };
+    }
+
+    private static void AssertModelOutputsClose(
+        IDisposableReadOnlyCollection<DisposableNamedOnnxValue> expected,
+        IDisposableReadOnlyCollection<DisposableNamedOnnxValue> actual,
+        IReadOnlyList<CompilerValue> outputDefinitions
+    )
+    {
+        AssertModelOutputsClose(
+            expected,
+            outputDefinitions,
+            outputName =>
             {
-                File.Delete(roundTrippedPath);
+                var tensor = actual.Single(value => value.Name == outputName).AsTensor<float>();
+                return new RepositoryModelOutput(tensor.ToArray(), tensor.Dimensions.ToArray());
             }
+        );
+    }
+
+    private static void AssertModelOutputsClose(
+        IDisposableReadOnlyCollection<DisposableNamedOnnxValue> expected,
+        IReadOnlyDictionary<string, global::TorchSharp.torch.Tensor> actual,
+        IReadOnlyList<CompilerValue> outputDefinitions
+    )
+    {
+        AssertModelOutputsClose(
+            expected,
+            outputDefinitions,
+            outputName =>
+            {
+                var tensor = actual[outputName];
+                var dimensions = tensor.shape
+                    .Select(static dimension => checked((int)dimension))
+                    .ToArray();
+                return new RepositoryModelOutput(tensor.data<float>().ToArray(), dimensions);
+            }
+        );
+    }
+
+    private static void AssertModelOutputsClose(
+        IDisposableReadOnlyCollection<DisposableNamedOnnxValue> expected,
+        IReadOnlyList<CompilerValue> outputDefinitions,
+        Func<string, RepositoryModelOutput> actualOutput
+    )
+    {
+        foreach (var outputDefinition in outputDefinitions)
+        {
+            var expectedTensor = expected.Single(value => value.Name == outputDefinition.Name).AsTensor<float>();
+            var output = actualOutput(outputDefinition.Name);
+            Assert.Equal(expectedTensor.Dimensions.ToArray(), output.Shape);
+            AssertOutputsClose(expectedTensor.ToArray(), output.Values);
         }
     }
 
@@ -236,58 +373,6 @@ public sealed class RepositoryAssetRoundTripTests
                 $"{diagnostic.Severity} {diagnostic.Code}: {diagnostic.Message}"));
     }
 
-    private static IDisposable CompileGeneratedModule(
-        string source,
-        string weightsPath,
-        string className = "GeneratedMobileNetTorchModule")
-    {
-        var references = ((string?)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))!
-            .Split(Path.PathSeparator)
-            .Select(static path => MetadataReference.CreateFromFile(path))
-            .Append(MetadataReference.CreateFromFile(typeof(global::TorchSharp.torch.Tensor).Assembly.Location));
-        var compilation = CSharpCompilation.Create(
-            $"Onnxify.GeneratedMobileNet{Guid.NewGuid():N}",
-            [CSharpSyntaxTree.ParseText(source)],
-            references,
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
-        using var assemblyBytes = new MemoryStream();
-        var emit = compilation.Emit(assemblyBytes);
-        Assert.True(
-            emit.Success,
-            string.Join(Environment.NewLine, emit.Diagnostics.Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)));
-
-        assemblyBytes.Position = 0;
-        var assembly = AssemblyLoadContext.Default.LoadFromStream(assemblyBytes);
-        var moduleType = assembly.GetTypes().Single(type => type.Name == className);
-        return (IDisposable)Activator.CreateInstance(moduleType, weightsPath, "generated-mobilenet")!;
-    }
-
-    private static float[] ExecuteGeneratedModule(IDisposable module, float[] inputValues)
-    {
-        var moduleType = module.GetType();
-        using var input = global::TorchSharp.torch.tensor(
-            inputValues,
-            [1L, 3L, 224L, 224L],
-            dtype: global::TorchSharp.torch.ScalarType.Float32);
-        using var output = (global::TorchSharp.torch.Tensor)moduleType
-            .GetMethod("forward")!
-            .Invoke(module, [input])!;
-        return output.data<float>().ToArray();
-    }
-
-    private static float[] ExecuteOnnx(string modelPath, float[] inputValues)
-    {
-        using var session = new InferenceSession(modelPath);
-        var inputName = session.InputMetadata.Keys.Single();
-        using var results = session.Run(
-        [
-            NamedOnnxValue.CreateFromTensor(
-                inputName,
-                new DenseTensor<float>(inputValues, [1, 3, 224, 224])),
-        ]);
-        return results.Single().AsTensor<float>().ToArray();
-    }
-
     private static void AssertOutputsClose(IReadOnlyList<float> expected, IReadOnlyList<float> actual)
     {
         Assert.Equal(expected.Count, actual.Count);
@@ -299,4 +384,8 @@ public sealed class RepositoryAssetRoundTripTests
                 $"Output element {index} differed: expected {expected[index]}, got {actual[index]}, tolerance {tolerance}.");
         }
     }
+
+    private sealed record RepositoryModelInput(string Name, float[] Values, int[] Shape);
+
+    private sealed record RepositoryModelOutput(float[] Values, int[] Shape);
 }

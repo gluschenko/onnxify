@@ -80,7 +80,7 @@ internal sealed class MatMulOperator() : MatrixMultiplicationOperator<Onnxify.Ma
 
     protected override string PrintTorchSharp(Onnxify.MatMul node, CompilerSourceSpan? span)
     {
-        return $"torch.matmul({node.A.Name}, {node.B.Name})";
+        return $"torch.matmul({CompilerCSharpNaming.Identifier(node.A.Name)}, {CompilerCSharpNaming.Identifier(node.B.Name)})";
     }
 
     public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)

@@ -104,7 +104,7 @@ internal sealed class PowOperator() : BinaryOperator<Onnxify.Pow>("Pow", "pow", 
 
     protected override string PrintTorchSharp(Onnxify.Pow node, CompilerSourceSpan? span)
     {
-        return $"{node.Inputs[0].Name}.pow({node.Inputs[1].Name})";
+        return $"{CompilerCSharpNaming.Identifier(node.Inputs[0].Name)}.pow({CompilerCSharpNaming.Identifier(node.Inputs[1].Name)})";
     }
 
     public override string PrintTorchSharp(CompilerOnnxStep operation, CompilerTorchSharpPrintContext context)

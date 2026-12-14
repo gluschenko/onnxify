@@ -1,4 +1,4 @@
-﻿using Onnxify.Compiler.Operators;
+using Onnxify.Compiler.Operators;
 
 namespace Onnxify.Compiler;
 
@@ -32,6 +32,7 @@ internal static class CompilerOperatorRegistry
         new ClipOperator(),
         new ConstantOperator(),
         new ConvOperator(),
+        new ConvTransposeOperator(),
         new CosOperator(),
         new CoshOperator(),
         new ExpOperator(),
@@ -42,6 +43,7 @@ internal static class CompilerOperatorRegistry
         new FlattenOperator(),
         new GlobalAveragePoolOperator(),
         new GatherOperator(),
+        new GatherElementsOperator(),
         new IdentityOperator(),
         new IfOperator(),
         new LayerNormalizationOperator(),
@@ -123,6 +125,14 @@ internal static class CompilerOperatorRegistry
         new ReluOperator(),
         new Relu6Operator(),
         new ReduceSumOperator(),
+        new ReduceMaxOperator(),
+        new ReduceMeanOperator(),
+        new ResizeOperator(),
+        new PadOperator(),
+        new ScatterNDOperator(),
+        new TopKOperator(),
+        new BatchNormalizationOperator(),
+        new GruOperator(),
         new SeluOperator(),
         new SigmoidOperator(),
         new ShapeOperator(),

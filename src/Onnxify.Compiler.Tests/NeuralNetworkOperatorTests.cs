@@ -59,6 +59,9 @@ public sealed class NeuralNetworkOperatorTests
                 ModuleName = "generated-lstm-operator",
             });
             Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
+            Assert.Contains("case \"forward\": return 1;", generated.SourceCode());
+            Assert.Contains("case \"reverse\": return 1;", generated.SourceCode());
+            Assert.Contains("case \"bidirectional\": return 2;", generated.SourceCode());
             using var module = CompileGeneratedModule(generated.SourceCode());
             using var inputTensor = global::TorchSharp.torch.tensor(inputValues, [3L, 2L, 4L]);
             using var weightsTensor = global::TorchSharp.torch.tensor(weightValues, [2L, 20L, 4L]);
