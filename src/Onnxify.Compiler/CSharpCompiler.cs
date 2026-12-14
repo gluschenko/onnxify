@@ -2817,7 +2817,8 @@ internal sealed class CSharpSourcePrinter
             Line($"private {TORCH_MODULE_TYPE}<{TORCH_TENSOR_TYPE}, {TORCH_TENSOR_TYPE}> {childName} = default;");
         }
 
-        if (_tree.Operations.OfType<CompilerOnnxStep>().Any(operation => operation.Node is Onnxify.Reshape))
+        if (_tree.Operations.OfType<CompilerOnnxStep>().Any(operation =>
+            operation.Node is { Domain.Length: 0, OpType: "Reshape" }))
         {
             Line();
             Line($"private static {TORCH_TENSOR_TYPE} ReshapeWithRuntimeShape({TORCH_TENSOR_TYPE} input, {TORCH_TENSOR_TYPE} shapeTensor, long allowzero)");
@@ -2880,7 +2881,8 @@ internal sealed class CSharpSourcePrinter
             Line("}");
         }
 
-        if (_tree.Operations.OfType<CompilerOnnxStep>().Any(operation => operation.Node is Onnxify.Shape))
+        if (_tree.Operations.OfType<CompilerOnnxStep>().Any(operation =>
+            operation.Node is { Domain.Length: 0, OpType: "Shape" }))
         {
             Line();
             Line($"private static {TORCH_TENSOR_TYPE} ShapeWithRange({TORCH_TENSOR_TYPE} input, long start, long? end)");

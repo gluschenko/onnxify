@@ -27,7 +27,9 @@ public sealed class MobileNetV2DynamicBatchRoundTripTests
         {
             Assert.Fail(string.Join(Environment.NewLine, imported.Diagnostics.Select(x => x.Message)));
         }
-        var tree = (CompilerComputationTree)imported.Value!;
+        var importedTree = imported.Value
+            ?? throw new InvalidOperationException("The ONNX import succeeded without returning a computation tree.");
+        var tree = (CompilerComputationTree)importedTree;
         var operations = tree.Operations.OfType<CompilerOnnxStep>().ToArray();
         Assert.All(operations, operation => Assert.NotEqual(CompilerOperationCapability.Unsupported, operation.Descriptor.Capability));
         Assert.Equal(35, operations.Count(operation => operation.Node.OpType == "Clip"));
@@ -36,10 +38,12 @@ public sealed class MobileNetV2DynamicBatchRoundTripTests
         Assert.Single(operations, operation => operation.Node.OpType == "Shape");
         var emitted = Compiler.GenerateOnnx(tree);
         Assert.True(emitted.IsSuccess, string.Join(Environment.NewLine, emitted.Diagnostics.Select(x => x.Message)));
+        var emittedModel = emitted.Value
+            ?? throw new InvalidOperationException("ONNX export succeeded without returning a model.");
         var roundTripPath = Path.Combine(Path.GetTempPath(), $"oxy041-{Guid.NewGuid():N}.onnx");
         try
         {
-            emitted.Value!.Save(roundTripPath, overwrite: true);
+            emittedModel.Save(roundTripPath, overwrite: true);
             var generated = Compiler.GenerateSourceCode(tree, new CompilerCSharpGenerationOptions
             {
                 Namespace = "Onnxify.GeneratedDynamicMobileNet",
@@ -47,9 +51,14 @@ public sealed class MobileNetV2DynamicBatchRoundTripTests
                 ModuleName = "generated-dynamic-mobilenet",
             });
             Assert.True(generated.IsSuccess, string.Join(Environment.NewLine, generated.Diagnostics.Select(x => x.Message)));
-            var references = ((string?)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))!.Split(Path.PathSeparator)
+            var generatedSource = generated.SourceCode();
+            Assert.Contains("private static global::TorchSharp.torch.Tensor ReshapeWithRuntimeShape(", generatedSource);
+            Assert.Contains("private static global::TorchSharp.torch.Tensor ShapeWithRange(", generatedSource);
+            var trustedPlatformAssemblies = AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string
+                ?? throw new InvalidOperationException("Trusted platform assemblies were not available.");
+            var references = trustedPlatformAssemblies.Split(Path.PathSeparator)
                 .Select(static p => MetadataReference.CreateFromFile(p)).Append(MetadataReference.CreateFromFile(typeof(global::TorchSharp.torch.Tensor).Assembly.Location));
-            var compilation = CSharpCompilation.Create($"Probe{Guid.NewGuid():N}", [CSharpSyntaxTree.ParseText(generated.SourceCode())], references,
+            var compilation = CSharpCompilation.Create($"Probe{Guid.NewGuid():N}", [CSharpSyntaxTree.ParseText(generatedSource)], references,
                 new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
             using var bytes = new MemoryStream();
             var result = compilation.Emit(bytes);
@@ -57,7 +66,8 @@ public sealed class MobileNetV2DynamicBatchRoundTripTests
             bytes.Position = 0;
             var assembly = AssemblyLoadContext.Default.LoadFromStream(bytes);
             var type = assembly.GetTypes().Single(x => x.Name == "GeneratedDynamicMobileNet");
-            using var module = (IDisposable)Activator.CreateInstance(type, path, "generated-dynamic-mobilenet")!;
+            using var module = Activator.CreateInstance(type, path, "generated-dynamic-mobilenet") as IDisposable
+                ?? throw new InvalidOperationException("Generated module could not be constructed.");
             using var roundTripSession = new InferenceSession(roundTripPath);
             Assert.NotEmpty(roundTripSession.InputMetadata);
             Assert.NotEmpty(roundTripSession.OutputMetadata);
@@ -69,7 +79,10 @@ public sealed class MobileNetV2DynamicBatchRoundTripTests
                 values,
                 shape.Select(static x => (long)x).ToArray(),
                 dtype: global::TorchSharp.torch.ScalarType.Float32);
-            using var torchResult = (global::TorchSharp.torch.Tensor)type.GetMethod("forward")!.Invoke(module, [torchInput])!;
+            var forwardMethod = type.GetMethod("forward")
+                ?? throw new InvalidOperationException("Generated module does not contain a forward method.");
+            using var torchResult = forwardMethod.Invoke(module, [torchInput]) as global::TorchSharp.torch.Tensor
+                ?? throw new InvalidOperationException("Generated module forward method returned no tensor.");
             var actual = torchResult.data<float>().ToArray();
             using var sourceResult = sourceSession.Run(
             [
