@@ -1,5 +1,6 @@
 ## 0.4.0
 
+- Added generated `FromOnnxNode(...)` factories for typed operator nodes and `OnnxNodeFactory.Create<TNode>(...)` for dispatching generic nodes to their typed representations.
 - Updated the package version for the coordinated Onnxify 0.4.0 release.
 
 ## 0.3.11

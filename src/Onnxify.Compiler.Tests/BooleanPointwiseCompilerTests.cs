@@ -5,7 +5,6 @@ using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.OnnxRuntime.Tensors;
 using Onnxify;
 using Onnxify.Compiler;
-using Onnxify.Compiler.Operators;
 
 namespace Onnxify.Compiler.Tests;
 
@@ -2448,17 +2447,22 @@ public sealed class BooleanPointwiseCompilerTests
         var output = model.Graph.AddOutput("output", outputType);
         var inputEdge = new OnnxEdge(input.Name);
         var outputEdge = new OnnxEdge(output.Name);
-        var nodeType = typeof(Onnxify.Abs).Assembly.GetType($"Onnxify.{opType}", throwOnError: true)!;
-        var createNode = typeof(CompilerTypedNodeFactory)
-            .GetMethod("Create")!
-            .MakeGenericMethod(nodeType);
-        var node = (OnnxNode)createNode.Invoke(null,
-        [
-            "unary",
-            new IOnnxGraphEdge?[] { inputEdge },
-            new IOnnxGraphEdge?[] { outputEdge },
-            Array.Empty<OnnxAttribute>(),
-        ])!;
+        var nodeType = typeof(Onnxify.Abs).Assembly.GetType($"Onnxify.{opType}", throwOnError: false)
+            ?? throw new InvalidOperationException($"Generated ONNX node type '{opType}' was not found.");
+        var createNodeMethod = typeof(OnnxNodeFactory).GetMethod(nameof(OnnxNodeFactory.Create))
+            ?? throw new InvalidOperationException("The ONNX node factory method was not found.");
+        var createNode = createNodeMethod.MakeGenericMethod(nodeType);
+        var genericNode = new OnnxNode(
+            name: "unary",
+            opType: opType,
+            domain: string.Empty,
+            docString: string.Empty,
+            inputs: [inputEdge],
+            outputs: [outputEdge],
+            attributes: []
+        );
+        var node = createNode.Invoke(null, [genericNode]) as OnnxNode
+            ?? throw new InvalidOperationException($"The ONNX node factory did not return a '{opType}' node.");
         model.Graph.AddNode(node);
         return model;
     }

@@ -121,8 +121,14 @@ internal sealed class XLogYOperator() : TorchSharpCompositeOperator("XLogY", "co
 
         var zeroSource = graph.AddTensor(GetUniqueValueName(graph, $"{operation.Name}__zero_source"), [], [0d]);
         var zero = new OnnxEdge(GetUniqueValueName(graph, $"{operation.Name}__zero"));
-        graph.AddNode(CompilerTypedNodeFactory.CreateCastLike(
-            GetUniqueValueName(graph, $"{operation.Name}__cast_zero"), zeroSource, Input(operation), zero));
+        graph.AddNode(new Onnxify.CastLike(
+            name: GetUniqueValueName(graph, $"{operation.Name}__cast_zero"),
+            options: new CastLikeInputOutputOptions
+            {
+                Input = zeroSource,
+                TargetType = Input(operation),
+                Output = zero,
+            }));
         var isNaN = new OnnxEdge($"{operation.Name}__isnan_result");
         var isZero = new OnnxEdge($"{operation.Name}__iszero_result");
         var logarithm = new OnnxEdge($"{operation.Name}__log_result");

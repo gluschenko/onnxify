@@ -255,8 +255,14 @@ internal sealed class RoundDecimalsOperator : TorchSharpCompositeOperator
         var scale = new OnnxEdge(GetUniqueValueName(graph, $"{operation.Name}__scale"));
         var scaled = new OnnxEdge(GetUniqueValueName(graph, $"{operation.Name}__scaled"));
         var rounded = new OnnxEdge(GetUniqueValueName(graph, $"{operation.Name}__rounded"));
-        graph.AddNode(CompilerTypedNodeFactory.CreateCastLike(
-            $"{operation.Name}__cast_scale", scaleSource, Input(operation), scale));
+        graph.AddNode(new Onnxify.CastLike(
+            name: $"{operation.Name}__cast_scale",
+            options: new CastLikeInputOutputOptions
+            {
+                Input = scaleSource,
+                TargetType = Input(operation),
+                Output = scale,
+            }));
         graph.AddNode(new Onnxify.Mul(
             $"{operation.Name}__multiply",
             new Onnxify.MulInputOutputOptions { A = Input(operation), B = scale, C = scaled }));

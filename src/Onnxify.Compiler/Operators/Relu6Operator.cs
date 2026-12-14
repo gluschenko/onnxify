@@ -65,7 +65,14 @@ internal sealed class Relu6Operator() : TorchSharpCompositeOperator(
         var input = Input(operation);
         var six = graph.AddTensor($"{operation.Name}__six", [], [6L]);
         var castSix = new OnnxEdge($"{operation.Name}__six_typed");
-        graph.AddNode(CompilerTypedNodeFactory.CreateCastLike($"{operation.Name}__cast_six", six, input, castSix));
+        graph.AddNode(new Onnxify.CastLike(
+            name: $"{operation.Name}__cast_six",
+            options: new CastLikeInputOutputOptions
+            {
+                Input = six,
+                TargetType = input,
+                Output = castSix,
+            }));
 
         var relu = new OnnxEdge($"{operation.Name}__relu");
         graph.AddNode(new Onnxify.Relu(

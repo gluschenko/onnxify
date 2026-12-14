@@ -663,6 +663,9 @@ internal static class OnnxCompilerFrontend
         var diagnostics = new List<CompilerDiagnostic>();
         try
         {
+            var opsetImports = model.OpsetImport
+                .Select(static x => new CompilerOpsetImport(x.Domain, x.Version))
+                .ToArray();
             var tree = ImportGraph(
                 graph: model.Graph,
                 document: document ?? "<memory>",
@@ -670,7 +673,8 @@ internal static class OnnxCompilerFrontend
                 outerValues: null,
                 caller: null,
                 includeEnvelope: true,
-                model: model);
+                model: model,
+                opsetImports: opsetImports);
 
             var result = new CompilerResult<CompilerComputationTree>(tree, diagnostics);
             return result;
@@ -732,7 +736,8 @@ internal static class OnnxCompilerFrontend
         IReadOnlyDictionary<string, CompilerType>? outerValues,
         string? caller,
         bool includeEnvelope,
-        OnnxModel? model
+        OnnxModel? model,
+        IReadOnlyList<CompilerOpsetImport>? opsetImports
     )
     {
         var values = new Dictionary<string, CompilerValue>(StringComparer.Ordinal);
@@ -750,7 +755,7 @@ internal static class OnnxCompilerFrontend
                 document: model.Document,
                 domain: model.Domain,
                 metadata: model.MetadataProps,
-                opsetImports: model.OpsetImport.Select(x => new CompilerOpsetImport(x.Domain, x.Version))));
+                opsetImports: opsetImports ?? Array.Empty<CompilerOpsetImport>()));
         }
 
         foreach (var metadata in graph.MetadataProps)
@@ -874,7 +879,8 @@ internal static class OnnxCompilerFrontend
             knownTypes: knownTypes,
             document: document,
             caller: caller,
-            diagnostics: diagnostics);
+            diagnostics: diagnostics,
+            opsetImports: opsetImports ?? Array.Empty<CompilerOpsetImport>());
         builder.RemoveUnusedCompositeInitializers(compositeInternalInitializers);
 
         var result = builder.Build();
@@ -891,7 +897,8 @@ internal static class OnnxCompilerFrontend
         IReadOnlyDictionary<string, CompilerType> knownTypes,
         string document,
         string? caller,
-        List<CompilerDiagnostic> diagnostics
+        List<CompilerDiagnostic> diagnostics,
+        IReadOnlyList<CompilerOpsetImport> opsetImports
     )
     {
         var compositeInternalInitializers = new HashSet<string>(StringComparer.Ordinal);
@@ -968,7 +975,8 @@ internal static class OnnxCompilerFrontend
                             nodeName: nodeName,
                             operatorName: node.OpType,
                             outerValues: knownTypes,
-                            diagnostics: diagnostics)));
+                            diagnostics: diagnostics,
+                            opsetImports: opsetImports)));
                 }
                 catch (CompilerConversionException exception)
                 {
@@ -1018,10 +1026,15 @@ internal static class OnnxCompilerFrontend
                         callee: node.OpType)));
             }
 
+            var sourceOpset = FindOpsetImport(opsetImports, node.Domain);
+            var currentStructureCompatible = typedMapping is null
+                || sourceOpset is null
+                || Onnxify.OnnxNodeFactory.IsStructureCompatibleWithOpset(typedMapping.NodeType, sourceOpset.Version);
+
             CompilerOnnxStep operation;
             try
             {
-                operation = hasMapping && typedMapping is not null
+                operation = hasMapping && typedMapping is not null && currentStructureCompatible
                     ? typedMapping.ScanOnnx(node, nodeName, span)
                     : new CompilerOnnxStep(node, descriptor, span, nodeName);
             }
@@ -1063,6 +1076,20 @@ internal static class OnnxCompilerFrontend
         }
 
         return compositeInternalInitializers;
+    }
+
+    private static CompilerOpsetImport? FindOpsetImport(
+        IReadOnlyList<CompilerOpsetImport> opsetImports,
+        string domain
+    )
+    {
+        var opsetImport = opsetImports.FirstOrDefault(x => string.Equals(x.Domain, domain, StringComparison.Ordinal));
+        if (opsetImport is not null || domain is not ("" or "ai.onnx"))
+        {
+            return opsetImport;
+        }
+
+        return opsetImports.FirstOrDefault(static x => string.IsNullOrEmpty(x.Domain) || x.Domain == "ai.onnx");
     }
 
     private static void AddValue(
@@ -1130,7 +1157,8 @@ internal static class OnnxCompilerFrontend
         string nodeName,
         string operatorName,
         IReadOnlyDictionary<string, CompilerType> outerValues,
-        List<CompilerDiagnostic> diagnostics
+        List<CompilerDiagnostic> diagnostics,
+        IReadOnlyList<CompilerOpsetImport> opsetImports
     )
     {
         if (value is null)
@@ -1167,7 +1195,8 @@ internal static class OnnxCompilerFrontend
                 outerValues: outerValues,
                 caller: $"{nodeName}::{operatorName}",
                 includeEnvelope: false,
-                model: null);
+                model: null,
+                opsetImports: opsetImports);
             return new CompilerGraphLiteral(nested);
         }
 
@@ -1196,7 +1225,8 @@ internal static class OnnxCompilerFrontend
                     nodeName: nodeName,
                     operatorName: operatorName,
                     outerValues: outerValues,
-                    diagnostics: diagnostics));
+                    diagnostics: diagnostics,
+                    opsetImports: opsetImports));
             }
 
             var arrayLiteral = new CompilerArrayLiteral(items, array.GetType().GetElementType()?.FullName);

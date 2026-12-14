@@ -51,8 +51,11 @@ public class OnnxNodeGenerator : IIncrementalGenerator
         }
 
         var latestOperators = GetLatestOperatorSchemas(schemaRoot.Operators);
+        var currentStructureMinimumVersions = OnnxCompatibilityMetadataGenerator.GetCurrentStructuralCompatibility(schemaRoot.Operators);
 
         var typeResolver = new List<string>();
+        var typedNodeFactoryEntries = new List<string>();
+        var typedNodeStructureMinimumVersions = new List<string>();
 
         var domains = latestOperators
             .GroupBy(x => x.Domain)
@@ -102,6 +105,13 @@ public class OnnxNodeGenerator : IIncrementalGenerator
 
                 var className = $"{op.Name}";
                 var reservedFieldNames = CreateReservedFieldNames(op, className);
+                typedNodeFactoryEntries.Add(
+                    $"[typeof({currentNamespace}.{className})] = static node => {currentNamespace}.{className}.FromOnnxNode(node)"
+                );
+                var structureMinimumVersion = currentStructureMinimumVersions[(op.Domain, op.Name)];
+                typedNodeStructureMinimumVersions.Add(
+                    $"[typeof({currentNamespace}.{className})] = {structureMinimumVersion}L"
+                );
 
                 var hasVariadicOutput = op.Outputs.Any(IsVariadic);
                 var optionsAttributes = op.Attributes
@@ -373,6 +383,64 @@ public class OnnxNodeGenerator : IIncrementalGenerator
                     }
                 }));
 
+                var onnxNodeInputOutputOptions = protoInputOutputOptions
+                    .Take(op.Inputs.Count)
+                    .ToList();
+
+                onnxNodeInputOutputOptions.AddRange(op.Attributes.Select(x =>
+                {
+                    var type = FromProto((AttributeType)x.Type);
+                    var attributeName = AttributeName(x.Name, reservedFieldNames);
+                    var attributeValue = $"attributes.GetValueOrDefault(\"{x.Name}\")";
+
+                    if (x.Required)
+                    {
+                        return $"{attributeName} = ({type})({attributeValue} ?? throw new InvalidOperationException(\"Missing required attribute '{x.Name}'\"))";
+                    }
+
+                    return $"{attributeName} = ({type}?)({attributeValue})";
+                }));
+
+                onnxNodeInputOutputOptions.AddRange(
+                    protoInputOutputOptions.Skip(op.Inputs.Count + op.Attributes.Count)
+                );
+
+                for (var inputIndex = 0; inputIndex < op.Inputs.Count; inputIndex++)
+                {
+                    var input = op.Inputs[inputIndex];
+                    var inputName = InputName(input.Name, reservedFieldNames);
+                    var inputVariableName = $"input{inputIndex}";
+                    if (IsVariadic(input))
+                    {
+                        onnxNodeInputOutputOptions[inputIndex] =
+                            $"{inputName} = inputs.Skip({inputIndex}).OfType<IOnnxGraphEdge>().Where(static edge => !string.IsNullOrEmpty(edge.Name)).ToArray()";
+                    }
+                    else if (input.Option != FormalParameterOption.Optional)
+                    {
+                        onnxNodeInputOutputOptions[inputIndex] =
+                            $"{inputName} = inputs[{inputIndex}] is {{ Name.Length: > 0 }} {inputVariableName} ? {inputVariableName} : throw new InvalidOperationException(\"Missing required input '{input.Name}'\")";
+                    }
+                }
+
+                for (var outputIndex = 0; outputIndex < op.Outputs.Count; outputIndex++)
+                {
+                    var output = op.Outputs[outputIndex];
+                    var outputName = OutputName(output.Name, reservedFieldNames);
+                    var outputVariableName = $"output{outputIndex}";
+                    if (IsVariadic(output))
+                    {
+                        var optionIndex = op.Inputs.Count + op.Attributes.Count + outputIndex;
+                        onnxNodeInputOutputOptions[optionIndex] =
+                            $"{outputName} = outputs.Skip({outputIndex}).OfType<IOnnxGraphEdge>().Where(static edge => !string.IsNullOrEmpty(edge.Name)).ToArray()";
+                    }
+                    else if (output.Option != FormalParameterOption.Optional)
+                    {
+                        var optionIndex = op.Inputs.Count + op.Attributes.Count + outputIndex;
+                        onnxNodeInputOutputOptions[optionIndex] =
+                            $"{outputName} = outputs[{outputIndex}] is {{ Name.Length: > 0 }} {outputVariableName} ? {outputVariableName} : throw new InvalidOperationException(\"Missing required output '{output.Name}'\")";
+                    }
+                }
+
                 operatorClasses.AppendLine($$"""
                 {{GetOperatorComment(op)}}
                 public class {{className}} : OnnxNode
@@ -394,6 +462,53 @@ public class OnnxNodeGenerator : IIncrementalGenerator
                         outputs: CreateOutputs(options),
                         attributes: CreateAttributes(options)
                     ) { }
+
+                    /// <summary>
+                    /// Creates a typed {{className}} node from a generic ONNX node.
+                    /// </summary>
+                    /// <param name="node">Generic node whose operator type and domain match this node type.</param>
+                    /// <returns>The typed {{className}} node.</returns>
+                    /// <exception cref="ArgumentNullException">Thrown when <paramref name="node"/> is null.</exception>
+                    /// <exception cref="InvalidOperationException">Thrown when the node does not match this operator or lacks a required value.</exception>
+                    public static {{className}} FromOnnxNode(OnnxNode node)
+                    {
+                        ArgumentNullException.ThrowIfNull(node);
+
+                        if (!string.Equals(node.OpType, "{{op.Name}}", StringComparison.Ordinal)
+                            || !string.Equals(node.Domain, "{{op.Domain}}", StringComparison.Ordinal))
+                        {
+                            throw new InvalidOperationException($"Cannot create {{className}} from ONNX node '{node.Domain}::{node.OpType}'.");
+                        }
+
+                        var attributes = node.Attributes.ToDictionary(
+                            static attribute => attribute.Name,
+                            static attribute => attribute.GetValue(),
+                            StringComparer.Ordinal
+                        );
+                        var inputs = new List<IOnnxGraphEdge?>(Math.Max(node.Inputs.Count, {{op.Inputs.Count}}));
+                        var outputs = new List<IOnnxGraphEdge?>(Math.Max(node.Outputs.Count, {{op.Outputs.Count}}));
+
+                        for (var index = 0; index < Math.Max(node.Inputs.Count, {{op.Inputs.Count}}); index++)
+                        {
+                            inputs.Add(index < node.Inputs.Count ? node.Inputs[index] : null);
+                        }
+
+                        for (var index = 0; index < Math.Max(node.Outputs.Count, {{op.Outputs.Count}}); index++)
+                        {
+                            outputs.Add(index < node.Outputs.Count ? node.Outputs[index] : null);
+                        }
+
+                        var typedNode = new {{className}}(
+                            name: node.Name,
+                            options: new {{className}}InputOutputOptions
+                            {
+                                {{string.Join(",\n", onnxNodeInputOutputOptions).Indent(4)}},
+                            }
+                        );
+                        typedNode.DocString = node.DocString;
+
+                        return typedNode;
+                    }
 
                     {{nodeFields.ToString().Indent(1)}}
 
@@ -614,6 +729,97 @@ public class OnnxNodeGenerator : IIncrementalGenerator
 
             context.AddSource($"{currentNamespace}.g.cs", SourceText.From(code, Encoding.UTF8));
         }
+
+        var factoryCode = $$"""
+        // <auto-generated/>
+        #nullable enable
+
+        using System;
+        using System.Collections.Generic;
+
+        namespace {{rootNamespace}}
+        {
+            /// <summary>
+            /// Creates generated typed operator nodes from generic ONNX nodes.
+            /// </summary>
+            public static class OnnxNodeFactory
+            {
+                private static readonly IReadOnlyDictionary<Type, Func<OnnxNode, OnnxNode>> _factories =
+                    new Dictionary<Type, Func<OnnxNode, OnnxNode>>
+                    {
+                        {{string.Join(",\n", typedNodeFactoryEntries).Indent(6)}},
+                    };
+
+                private static readonly IReadOnlyDictionary<Type, long> _structureMinimumVersions =
+                    new Dictionary<Type, long>
+                    {
+                        {{string.Join(",\n", typedNodeStructureMinimumVersions).Indent(6)}},
+                    };
+
+                /// <summary>
+                /// Creates the requested typed ONNX node from a generic node.
+                /// </summary>
+                /// <typeparam name="TNode">Generated ONNX operator node type.</typeparam>
+                /// <param name="node">Generic node to convert.</param>
+                /// <returns>The generated typed node.</returns>
+                /// <exception cref="ArgumentNullException">Thrown when <paramref name="node"/> is null.</exception>
+                /// <exception cref="InvalidOperationException">Thrown when the requested type has no generated factory or is <see cref="OnnxNode"/>.</exception>
+                public static TNode Create<TNode>(OnnxNode node)
+                    where TNode : OnnxNode
+                {
+                    ArgumentNullException.ThrowIfNull(node);
+
+                    if (typeof(TNode) == typeof(OnnxNode))
+                    {
+                        throw new InvalidOperationException("The typed ONNX node factory cannot create the generic OnnxNode type.");
+                    }
+
+                    if (!_factories.TryGetValue(typeof(TNode), out var factory))
+                    {
+                        throw new InvalidOperationException($"No generated ONNX factory is registered for node type '{typeof(TNode).FullName}'.");
+                    }
+
+                    var result = factory(node);
+                    if (result is TNode typedNode)
+                    {
+                        return typedNode;
+                    }
+
+                    throw new InvalidOperationException($"Generated factory returned an unexpected node type for '{typeof(TNode).FullName}'.");
+                }
+
+                /// <summary>
+                /// Determines whether the generated node structure is valid for the supplied ONNX opset version.
+                /// </summary>
+                /// <param name="nodeType">Generated ONNX operator node type.</param>
+                /// <param name="opsetVersion">ONNX opset version imported by the model.</param>
+                /// <returns><see langword="true"/> when the current generated structure is valid for the opset.</returns>
+                /// <exception cref="ArgumentNullException">Thrown when <paramref name="nodeType"/> is null.</exception>
+                /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="opsetVersion"/> is not positive.</exception>
+                /// <exception cref="InvalidOperationException">Thrown when the type is not a generated ONNX operator node.</exception>
+                public static bool IsStructureCompatibleWithOpset(Type nodeType, long opsetVersion)
+                {
+                    ArgumentNullException.ThrowIfNull(nodeType);
+
+                    if (opsetVersion <= 0)
+                    {
+                        throw new System.ArgumentOutOfRangeException(nameof(opsetVersion));
+                    }
+
+                    if (!_structureMinimumVersions.TryGetValue(nodeType, out var minimumVersion))
+                    {
+                        throw new InvalidOperationException($"No generated ONNX schema is registered for node type '{nodeType.FullName}'.");
+                    }
+
+                    return opsetVersion >= minimumVersion;
+                }
+            }
+        }
+
+        #nullable restore
+        """;
+
+        context.AddSource("OnnxNodeFactory.g.cs", SourceText.From(factoryCode, Encoding.UTF8));
 
         if (true)
         {

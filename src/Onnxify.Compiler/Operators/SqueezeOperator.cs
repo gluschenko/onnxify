@@ -78,7 +78,8 @@ internal sealed class SqueezeOperator() : CompilerOperator<Onnxify.Squeeze>(Comp
         if (!TryGetTypedNode(operation.Node, out var squeeze)
             || squeeze.Axes is null
             || !context.TryGetTensorInitializer(squeeze.Axes.Name, out var axes)
-            || axes!.ElementType != CompilerElementType.Int64
+            || axes is null
+            || axes.ElementType != CompilerElementType.Int64
             || axes.Values.Count != 1
             || axes.Values[0] is not CompilerSignedIntegerLiteral axis)
         {

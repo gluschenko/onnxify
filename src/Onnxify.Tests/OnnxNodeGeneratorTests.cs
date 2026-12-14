@@ -1,7 +1,11 @@
 extern alias SourceGen;
 
 using System.Reflection;
+using System.Text;
 using System.Text.Json;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Text;
 using SourceGen::Onnxify.SourceGenerator;
 using SourceGen::Onnxify.SourceGenerator.Models;
 
@@ -127,6 +131,55 @@ public class OnnxNodeGeneratorTests
         Assert.Contains(latest, x => x.Domain == "" && x.Name == "Add" && x.SinceVersion == 14 && x.Doc == "newer");
         Assert.DoesNotContain(latest, x => x.Domain == "" && x.Name == "Add" && x.SinceVersion == 7);
         Assert.Contains(latest, x => x.Domain == "ai.onnx.ml" && x.Name == "Normalizer" && x.SinceVersion == 1);
+    }
+
+    [Fact]
+    public void OnnxNodeGeneratorProducesStableTypedNodeFactories()
+    {
+        const string schemaJson = """
+        {
+          "operators": [
+            {
+              "name": "Identity",
+              "domain": "",
+              "sinceVersion": 1,
+              "doc": "Identity test operator",
+              "attributes": [],
+              "inputs": [
+                {
+                  "name": "input",
+                  "description": "Input value",
+                  "option": 0,
+                  "minArity": 1,
+                  "type": "T",
+                  "types": ["tensor(float)"]
+                }
+              ],
+              "outputs": [
+                {
+                  "name": "output",
+                  "description": "Output value",
+                  "option": 0,
+                  "minArity": 1,
+                  "type": "T",
+                  "types": ["tensor(float)"]
+                }
+              ]
+            }
+          ]
+        }
+        """;
+
+        var generatedSources = GenerateSources(schemaJson);
+        var repeatedGeneratedSources = GenerateSources(schemaJson);
+
+        Assert.Equal(generatedSources, repeatedGeneratedSources);
+        Assert.Contains(generatedSources, source =>
+            source.Contains("public static Identity FromOnnxNode(OnnxNode node)", StringComparison.Ordinal));
+        Assert.Contains(generatedSources, source =>
+            source.Contains("public static class OnnxNodeFactory", StringComparison.Ordinal));
+        Assert.Contains(generatedSources, source =>
+            source.Contains("typeof(Onnxify.Identity)", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -259,16 +312,61 @@ public class OnnxNodeGeneratorTests
         var toGeneratedSchema = typeof(OnnxCompatibilityMetadataGenerator).GetMethod(
             "ToGeneratedSchema",
             BindingFlags.NonPublic | BindingFlags.Static);
-        Assert.NotNull(toGeneratedSchema);
+        if (toGeneratedSchema is null)
+        {
+            throw new InvalidOperationException("The compatibility schema converter was not found.");
+        }
 
-        var generatedSchema = toGeneratedSchema!.Invoke(null, [schema]);
-        Assert.NotNull(generatedSchema);
+        var generatedSchema = toGeneratedSchema.Invoke(null, [schema]);
+        if (generatedSchema is null)
+        {
+            throw new InvalidOperationException("The compatibility schema converter returned null.");
+        }
 
-        var generatedSchemaType = generatedSchema!.GetType();
+        var generatedSchemaType = generatedSchema.GetType();
 
-        Assert.Equal(1, generatedSchemaType.GetProperty("MinimumInputs")!.GetValue(generatedSchema));
-        Assert.Equal(2, generatedSchemaType.GetProperty("MaximumInputs")!.GetValue(generatedSchema));
-        Assert.Equal(1, generatedSchemaType.GetProperty("MinimumOutputs")!.GetValue(generatedSchema));
-        Assert.Equal(1, generatedSchemaType.GetProperty("MaximumOutputs")!.GetValue(generatedSchema));
+        var minimumInputs = generatedSchemaType.GetProperty("MinimumInputs")
+            ?? throw new InvalidOperationException("The MinimumInputs property was not found.");
+        var maximumInputs = generatedSchemaType.GetProperty("MaximumInputs")
+            ?? throw new InvalidOperationException("The MaximumInputs property was not found.");
+        var minimumOutputs = generatedSchemaType.GetProperty("MinimumOutputs")
+            ?? throw new InvalidOperationException("The MinimumOutputs property was not found.");
+        var maximumOutputs = generatedSchemaType.GetProperty("MaximumOutputs")
+            ?? throw new InvalidOperationException("The MaximumOutputs property was not found.");
+
+        Assert.Equal(1, minimumInputs.GetValue(generatedSchema));
+        Assert.Equal(2, maximumInputs.GetValue(generatedSchema));
+        Assert.Equal(1, minimumOutputs.GetValue(generatedSchema));
+        Assert.Equal(1, maximumOutputs.GetValue(generatedSchema));
+    }
+
+    private static string[] GenerateSources(string schemaJson)
+    {
+        var additionalText = new InMemoryAdditionalText(
+            path: "onnx_operators.json",
+            text: SourceText.From(schemaJson, Encoding.UTF8)
+        );
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(
+            generators: [new OnnxNodeGenerator().AsSourceGenerator()],
+            additionalTexts: [additionalText]
+        );
+
+        driver = driver.RunGenerators(CSharpCompilation.Create("OnnxNodeGeneratorTest"));
+
+        return driver.GetRunResult().Results
+            .SelectMany(static result => result.GeneratedSources)
+            .OrderBy(static source => source.HintName, StringComparer.Ordinal)
+            .Select(static source => source.SourceText.ToString())
+            .ToArray();
+    }
+
+    private sealed class InMemoryAdditionalText(string path, SourceText text) : AdditionalText
+    {
+        public override string Path { get; } = path;
+
+        public override SourceText GetText(CancellationToken cancellationToken = default)
+        {
+            return text;
+        }
     }
 }

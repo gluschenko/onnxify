@@ -100,7 +100,8 @@ internal sealed class UnsqueezeOperator() : CompilerOperator<Onnxify.Unsqueeze>(
         }
 
         if (context.TryGetTensorInitializer(unsqueeze.Axes.Name, out var axes)
-            && axes!.ElementType == CompilerElementType.Int64
+            && axes is not null
+            && axes.ElementType == CompilerElementType.Int64
             && axes.Values.Count == 1
             && axes.Values[0] is CompilerSignedIntegerLiteral axis)
         {

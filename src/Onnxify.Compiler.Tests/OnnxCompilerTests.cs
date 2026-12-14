@@ -1,6 +1,5 @@
 using Onnxify;
 using Onnxify.Compiler;
-using Onnxify.Compiler.Operators;
 using Microsoft.ML.OnnxRuntime;
 using CompilerBFloat16 = Onnxify.Data.Numerics.BFloat16;
 
@@ -102,11 +101,14 @@ public sealed class OnnxCompilerTests
         var model = OnnxModel.Create();
         var input = model.Graph.AddInput("input", OnnxTensorType.Create<float>([1]));
         var output = model.Graph.AddOutput("output", OnnxTensorType.Create<float>([1]));
-        var wrongNode = CompilerTypedNodeFactory.Create<Onnxify.Relu>(
+        var wrongNode = new Onnxify.Relu(
             "wrong",
-            [new OnnxEdge(input.Name)],
-            [new OnnxEdge(output.Name)],
-            []);
+            new Onnxify.ReluInputOutputOptions
+            {
+                X = new OnnxEdge(input.Name),
+                Y = new OnnxEdge(output.Name),
+            }
+        );
         wrongNode.OpType = "Add";
         model.Graph.AddNode(wrongNode);
 

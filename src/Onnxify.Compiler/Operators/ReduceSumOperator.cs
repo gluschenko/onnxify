@@ -31,7 +31,14 @@ internal sealed class ReduceSumOperator : CompilerOperator
         var onnxAttributes = (attributes ?? [])
             .Select(attribute => OnnxCompilerBackend.CreateOnnxAttribute(attribute, [], null))
             .ToArray();
-        var node = CompilerTypedNodeFactory.Create<Onnxify.ReduceSum>(name, inputEdges, outputEdges, onnxAttributes);
+        var node = CompilerTypedNodeFactory.Create<Onnxify.ReduceSum>(
+            name: name,
+            opType: OnnxName,
+            domain: OnnxDomain,
+            inputs: inputEdges,
+            outputs: outputEdges,
+            onnxAttributes: onnxAttributes
+        );
         return new CompilerOnnxStep(node, Descriptor, span, name);
     }
 
@@ -53,10 +60,14 @@ internal sealed class ReduceSumOperator : CompilerOperator
         try
         {
             var typedNodeFromWireForm = CompilerTypedNodeFactory.Create<Onnxify.ReduceSum>(
-                name,
-                node.Inputs,
-                node.Outputs,
-                node.Attributes);
+                name: name,
+                opType: node.OpType,
+                domain: node.Domain,
+                inputs: node.Inputs,
+                outputs: node.Outputs,
+                onnxAttributes: node.Attributes,
+                docString: node.DocString
+            );
             if (CompilerOnnxStep.HasSameWireForm(node, typedNodeFromWireForm))
             {
                 return new CompilerOnnxStep(typedNodeFromWireForm, Descriptor, span, name);

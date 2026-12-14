@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using Onnxify;
 using Onnxify.Compiler;
@@ -324,7 +325,14 @@ internal abstract class CompilerOperator<TNode>(CompilerOperatorIdentity identit
         TNode node;
         try
         {
-            node = CompilerTypedNodeFactory.Create<TNode>(name, inputEdges, outputEdges, onnxAttributes);
+            node = CompilerTypedNodeFactory.Create<TNode>(
+                name: name,
+                opType: OnnxName,
+                domain: OnnxDomain,
+                inputs: inputEdges,
+                outputs: outputEdges,
+                onnxAttributes: onnxAttributes
+            );
         }
         catch (Exception exception)
         {
@@ -348,7 +356,9 @@ internal abstract class CompilerOperator<TNode>(CompilerOperatorIdentity identit
 
     internal override OnnxNode GetNodeForAnalysis(OnnxNode node)
     {
-        return TryGetTypedNode(node, out var typedNode) ? typedNode : node;
+        return TryGetTypedNode(node, out var typedNode)
+            ? typedNode
+            : node;
     }
 
     internal override CompilerOnnxStep PrepareOperationForTorchSharp(CompilerOnnxStep operation)
@@ -360,7 +370,10 @@ internal abstract class CompilerOperator<TNode>(CompilerOperatorIdentity identit
             : operation;
     }
 
-    protected bool TryGetTypedNode(OnnxNode node, out TNode typedNode)
+    protected bool TryGetTypedNode(
+        OnnxNode node,
+        [MaybeNullWhen(false), NotNullWhen(true)] out TNode? typedNode
+    )
     {
         if (node is TNode existingTypedNode)
         {
@@ -371,15 +384,19 @@ internal abstract class CompilerOperator<TNode>(CompilerOperatorIdentity identit
         try
         {
             typedNode = CompilerTypedNodeFactory.Create<TNode>(
-                node.Name,
-                node.Inputs,
-                node.Outputs,
-                node.Attributes);
+                name: node.Name,
+                opType: node.OpType,
+                domain: node.Domain,
+                inputs: node.Inputs,
+                outputs: node.Outputs,
+                onnxAttributes: node.Attributes,
+                docString: node.DocString
+            );
             return true;
         }
         catch (Exception)
         {
-            typedNode = null!;
+            typedNode = null;
             return false;
         }
     }
@@ -403,7 +420,15 @@ internal abstract class CompilerOperator<TNode>(CompilerOperatorIdentity identit
         TNode typedNode;
         try
         {
-            typedNode = CompilerTypedNodeFactory.Create<TNode>(name, node.Inputs, node.Outputs, node.Attributes);
+            typedNode = CompilerTypedNodeFactory.Create<TNode>(
+                name: name,
+                opType: node.OpType,
+                domain: node.Domain,
+                inputs: node.Inputs,
+                outputs: node.Outputs,
+                onnxAttributes: node.Attributes,
+                docString: node.DocString
+            );
         }
         catch (Exception exception)
         {

@@ -160,10 +160,22 @@ internal sealed class IsCloseOperator() : TorchSharpCompositeOperator("IsClose",
         var absoluteSource = graph.AddTensor(GetUniqueValueName(graph, $"{operation.Name}__atol_source"), [], [AbsoluteTolerance]);
         var relativeTolerance = new OnnxEdge(GetUniqueValueName(graph, $"{operation.Name}__rtol"));
         var absoluteTolerance = new OnnxEdge(GetUniqueValueName(graph, $"{operation.Name}__atol"));
-        graph.AddNode(CompilerTypedNodeFactory.CreateCastLike(
-            GetUniqueValueName(graph, $"{operation.Name}__cast_rtol"), relativeSource, Input(operation), relativeTolerance));
-        graph.AddNode(CompilerTypedNodeFactory.CreateCastLike(
-            GetUniqueValueName(graph, $"{operation.Name}__cast_atol"), absoluteSource, Input(operation), absoluteTolerance));
+        graph.AddNode(new Onnxify.CastLike(
+            name: GetUniqueValueName(graph, $"{operation.Name}__cast_rtol"),
+            options: new CastLikeInputOutputOptions
+            {
+                Input = relativeSource,
+                TargetType = Input(operation),
+                Output = relativeTolerance,
+            }));
+        graph.AddNode(new Onnxify.CastLike(
+            name: GetUniqueValueName(graph, $"{operation.Name}__cast_atol"),
+            options: new CastLikeInputOutputOptions
+            {
+                Input = absoluteSource,
+                TargetType = Input(operation),
+                Output = absoluteTolerance,
+            }));
         var difference = new OnnxEdge($"{operation.Name}__difference");
         var absoluteDifference = new OnnxEdge($"{operation.Name}__absolute_difference");
         var absoluteRight = new OnnxEdge($"{operation.Name}__absolute_right");
