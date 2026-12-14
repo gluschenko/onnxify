@@ -6,13 +6,15 @@ namespace Onnxify.Compiler.Operators
             string name,
             IOnnxGraphEdge input,
             IOnnxGraphEdge targetType,
-            IOnnxGraphEdge output) =>
-            new(name, new Onnxify.CastLikeInputOutputOptions
+            IOnnxGraphEdge output)
+        {
+            return new Onnxify.CastLike(name, new Onnxify.CastLikeInputOutputOptions
             {
                 Input = input,
                 TargetType = targetType,
                 Output = output,
             });
+        }
 
         private delegate OnnxNode CompilerNodeFactory(
             string name,
@@ -149,14 +151,17 @@ namespace Onnxify.Compiler.Operators
                         }
                     );
                 },
-                [typeof(Onnxify.CastLike)] = static (name, inputs, outputs, attributes) => new Onnxify.CastLike(name, new Onnxify.CastLikeInputOutputOptions
+                [typeof(Onnxify.CastLike)] = static (name, inputs, outputs, attributes) =>
                 {
-                    Input = inputs[0] ?? throw new InvalidOperationException("Missing input"),
-                    TargetType = inputs[1] ?? throw new InvalidOperationException("Missing target type"),
-                    Output = outputs[0] ?? throw new InvalidOperationException("Missing output"),
-                    RoundMode = GetReferenceAttribute<string>(attributes, "round_mode") ?? "up",
-                    Saturate = GetAttribute<long>(attributes, "saturate") ?? 1L,
-                }),
+                    return new Onnxify.CastLike(name, new Onnxify.CastLikeInputOutputOptions
+                    {
+                        Input = inputs[0] ?? throw new InvalidOperationException("Missing input"),
+                        TargetType = inputs[1] ?? throw new InvalidOperationException("Missing target type"),
+                        Output = outputs[0] ?? throw new InvalidOperationException("Missing output"),
+                        RoundMode = GetReferenceAttribute<string>(attributes, "round_mode") ?? "up",
+                        Saturate = GetAttribute<long>(attributes, "saturate") ?? 1L,
+                    });
+                },
                 [typeof(Onnxify.Clip)] = static (name, inputs, outputs, onnxAttributes) =>
                 {
                     return new Onnxify.Clip(
@@ -228,121 +233,151 @@ namespace Onnxify.Compiler.Operators
                         }
                     );
                 },
-                [typeof(Onnxify.GatherElements)] = static (name, inputs, outputs, attributes) => new Onnxify.GatherElements(name, new Onnxify.GatherElementsInputOutputOptions
+                [typeof(Onnxify.GatherElements)] = static (name, inputs, outputs, attributes) =>
                 {
-                    Data = inputs[0] ?? throw new InvalidOperationException("Missing data"),
-                    Indices = inputs[1] ?? throw new InvalidOperationException("Missing indices"),
-                    Axis = GetAttribute<long>(attributes, "axis") ?? 0L,
-                    Output = outputs[0] ?? throw new InvalidOperationException("Missing output"),
-                }),
-                [typeof(Onnxify.ReduceMax)] = static (name, inputs, outputs, attributes) => new Onnxify.ReduceMax(name, new Onnxify.ReduceMaxInputOutputOptions
+                    return new Onnxify.GatherElements(name, new Onnxify.GatherElementsInputOutputOptions
+                    {
+                        Data = inputs[0] ?? throw new InvalidOperationException("Missing data"),
+                        Indices = inputs[1] ?? throw new InvalidOperationException("Missing indices"),
+                        Axis = GetAttribute<long>(attributes, "axis") ?? 0L,
+                        Output = outputs[0] ?? throw new InvalidOperationException("Missing output"),
+                    });
+                },
+                [typeof(Onnxify.ReduceMax)] = static (name, inputs, outputs, attributes) =>
                 {
-                    Data = inputs[0] ?? throw new InvalidOperationException("Missing data"),
-                    Axes = inputs.Count > 1 && !string.IsNullOrEmpty(inputs[1]?.Name) ? inputs[1] : null,
-                    Keepdims = GetAttribute<long>(attributes, "keepdims") ?? 1L,
-                    NoopWithEmptyAxes = GetAttribute<long>(attributes, "noop_with_empty_axes") ?? 0L,
-                    Reduced = outputs[0] ?? throw new InvalidOperationException("Missing reduced output"),
-                }),
-                [typeof(Onnxify.ReduceMean)] = static (name, inputs, outputs, attributes) => new Onnxify.ReduceMean(name, new Onnxify.ReduceMeanInputOutputOptions
+                    return new Onnxify.ReduceMax(name, new Onnxify.ReduceMaxInputOutputOptions
+                    {
+                        Data = inputs[0] ?? throw new InvalidOperationException("Missing data"),
+                        Axes = inputs.Count > 1 && !string.IsNullOrEmpty(inputs[1]?.Name) ? inputs[1] : null,
+                        Keepdims = GetAttribute<long>(attributes, "keepdims") ?? 1L,
+                        NoopWithEmptyAxes = GetAttribute<long>(attributes, "noop_with_empty_axes") ?? 0L,
+                        Reduced = outputs[0] ?? throw new InvalidOperationException("Missing reduced output"),
+                    });
+                },
+                [typeof(Onnxify.ReduceMean)] = static (name, inputs, outputs, attributes) =>
                 {
-                    Data = inputs[0] ?? throw new InvalidOperationException("Missing data"),
-                    Axes = inputs.Count > 1 && !string.IsNullOrEmpty(inputs[1]?.Name) ? inputs[1] : null,
-                    Keepdims = GetAttribute<long>(attributes, "keepdims") ?? 1L,
-                    NoopWithEmptyAxes = GetAttribute<long>(attributes, "noop_with_empty_axes") ?? 0L,
-                    Reduced = outputs[0] ?? throw new InvalidOperationException("Missing reduced output"),
-                }),
-                [typeof(Onnxify.TopK)] = static (name, inputs, outputs, attributes) => new Onnxify.TopK(name, new Onnxify.TopKInputOutputOptions
+                    return new Onnxify.ReduceMean(name, new Onnxify.ReduceMeanInputOutputOptions
+                    {
+                        Data = inputs[0] ?? throw new InvalidOperationException("Missing data"),
+                        Axes = inputs.Count > 1 && !string.IsNullOrEmpty(inputs[1]?.Name) ? inputs[1] : null,
+                        Keepdims = GetAttribute<long>(attributes, "keepdims") ?? 1L,
+                        NoopWithEmptyAxes = GetAttribute<long>(attributes, "noop_with_empty_axes") ?? 0L,
+                        Reduced = outputs[0] ?? throw new InvalidOperationException("Missing reduced output"),
+                    });
+                },
+                [typeof(Onnxify.TopK)] = static (name, inputs, outputs, attributes) =>
                 {
-                    X = inputs[0] ?? throw new InvalidOperationException("Missing X"),
-                    K = inputs[1] ?? throw new InvalidOperationException("Missing K"),
-                    Axis = GetAttribute<long>(attributes, "axis") ?? -1L,
-                    Largest = GetAttribute<long>(attributes, "largest") ?? 1L,
-                    Sorted = GetAttribute<long>(attributes, "sorted") ?? 1L,
-                    Values = outputs[0] ?? throw new InvalidOperationException("Missing values output"),
-                    Indices = outputs[1] ?? throw new InvalidOperationException("Missing indices output"),
-                }),
-                [typeof(Onnxify.Resize)] = static (name, inputs, outputs, attributes) => new Onnxify.Resize(name, new Onnxify.ResizeInputOutputOptions
+                    return new Onnxify.TopK(name, new Onnxify.TopKInputOutputOptions
+                    {
+                        X = inputs[0] ?? throw new InvalidOperationException("Missing X"),
+                        K = inputs[1] ?? throw new InvalidOperationException("Missing K"),
+                        Axis = GetAttribute<long>(attributes, "axis") ?? -1L,
+                        Largest = GetAttribute<long>(attributes, "largest") ?? 1L,
+                        Sorted = GetAttribute<long>(attributes, "sorted") ?? 1L,
+                        Values = outputs[0] ?? throw new InvalidOperationException("Missing values output"),
+                        Indices = outputs[1] ?? throw new InvalidOperationException("Missing indices output"),
+                    });
+                },
+                [typeof(Onnxify.Resize)] = static (name, inputs, outputs, attributes) =>
                 {
-                    X = inputs[0] ?? throw new InvalidOperationException("Missing X"),
-                    Roi = inputs.Count > 1 && !string.IsNullOrEmpty(inputs[1]?.Name) ? inputs[1] : null,
-                    Scales = inputs.Count > 2 && !string.IsNullOrEmpty(inputs[2]?.Name) ? inputs[2] : null,
-                    Sizes = inputs.Count > 3 && !string.IsNullOrEmpty(inputs[3]?.Name) ? inputs[3] : null,
-                    Antialias = GetAttribute<long>(attributes, "antialias") ?? 0L,
-                    Axes = GetReferenceAttribute<long[]>(attributes, "axes"),
-                    CoordinateTransformationMode = GetReferenceAttribute<string>(attributes, "coordinate_transformation_mode") ?? "half_pixel",
-                    CubicCoeffA = GetAttribute<float>(attributes, "cubic_coeff_a") ?? -0.75f,
-                    ExcludeOutside = GetAttribute<long>(attributes, "exclude_outside") ?? 0L,
-                    ExtrapolationValue = GetAttribute<float>(attributes, "extrapolation_value") ?? 0f,
-                    KeepAspectRatioPolicy = GetReferenceAttribute<string>(attributes, "keep_aspect_ratio_policy") ?? "stretch",
-                    Mode = GetReferenceAttribute<string>(attributes, "mode") ?? "nearest",
-                    NearestMode = GetReferenceAttribute<string>(attributes, "nearest_mode") ?? "round_prefer_floor",
-                    Y = outputs[0] ?? throw new InvalidOperationException("Missing Y"),
-                }),
-                [typeof(Onnxify.Pad)] = static (name, inputs, outputs, attributes) => new Onnxify.Pad(name, new Onnxify.PadInputOutputOptions
+                    return new Onnxify.Resize(name, new Onnxify.ResizeInputOutputOptions
+                    {
+                        X = inputs[0] ?? throw new InvalidOperationException("Missing X"),
+                        Roi = inputs.Count > 1 && !string.IsNullOrEmpty(inputs[1]?.Name) ? inputs[1] : null,
+                        Scales = inputs.Count > 2 && !string.IsNullOrEmpty(inputs[2]?.Name) ? inputs[2] : null,
+                        Sizes = inputs.Count > 3 && !string.IsNullOrEmpty(inputs[3]?.Name) ? inputs[3] : null,
+                        Antialias = GetAttribute<long>(attributes, "antialias") ?? 0L,
+                        Axes = GetReferenceAttribute<long[]>(attributes, "axes"),
+                        CoordinateTransformationMode = GetReferenceAttribute<string>(attributes, "coordinate_transformation_mode") ?? "half_pixel",
+                        CubicCoeffA = GetAttribute<float>(attributes, "cubic_coeff_a") ?? -0.75f,
+                        ExcludeOutside = GetAttribute<long>(attributes, "exclude_outside") ?? 0L,
+                        ExtrapolationValue = GetAttribute<float>(attributes, "extrapolation_value") ?? 0f,
+                        KeepAspectRatioPolicy = GetReferenceAttribute<string>(attributes, "keep_aspect_ratio_policy") ?? "stretch",
+                        Mode = GetReferenceAttribute<string>(attributes, "mode") ?? "nearest",
+                        NearestMode = GetReferenceAttribute<string>(attributes, "nearest_mode") ?? "round_prefer_floor",
+                        Y = outputs[0] ?? throw new InvalidOperationException("Missing Y"),
+                    });
+                },
+                [typeof(Onnxify.Pad)] = static (name, inputs, outputs, attributes) =>
                 {
-                    Data = inputs[0] ?? throw new InvalidOperationException("Missing data"),
-                    Pads = inputs.Count > 1 && inputs[1] is { Name.Length: > 0 } padInput ? padInput : throw new InvalidOperationException("Missing pads"),
-                    ConstantValue = inputs.Count > 2 && !string.IsNullOrEmpty(inputs[2]?.Name) ? inputs[2] : null,
-                    Axes = inputs.Count > 3 && !string.IsNullOrEmpty(inputs[3]?.Name) ? inputs[3] : null,
-                    Mode = GetReferenceAttribute<string>(attributes, "mode") ?? "constant",
-                    Output = outputs[0] ?? throw new InvalidOperationException("Missing output"),
-                }),
-                [typeof(Onnxify.ScatterND)] = static (name, inputs, outputs, attributes) => new Onnxify.ScatterND(name, new Onnxify.ScatterNDInputOutputOptions
+                    return new Onnxify.Pad(name, new Onnxify.PadInputOutputOptions
+                    {
+                        Data = inputs[0] ?? throw new InvalidOperationException("Missing data"),
+                        Pads = inputs.Count > 1 && inputs[1] is { Name.Length: > 0 } padInput ? padInput : throw new InvalidOperationException("Missing pads"),
+                        ConstantValue = inputs.Count > 2 && !string.IsNullOrEmpty(inputs[2]?.Name) ? inputs[2] : null,
+                        Axes = inputs.Count > 3 && !string.IsNullOrEmpty(inputs[3]?.Name) ? inputs[3] : null,
+                        Mode = GetReferenceAttribute<string>(attributes, "mode") ?? "constant",
+                        Output = outputs[0] ?? throw new InvalidOperationException("Missing output"),
+                    });
+                },
+                [typeof(Onnxify.ScatterND)] = static (name, inputs, outputs, attributes) =>
                 {
-                    Data = inputs[0] ?? throw new InvalidOperationException("Missing data"),
-                    Indices = inputs[1] ?? throw new InvalidOperationException("Missing indices"),
-                    Updates = inputs[2] ?? throw new InvalidOperationException("Missing updates"),
-                    Reduction = GetReferenceAttribute<string>(attributes, "reduction") ?? "none",
-                    Output = outputs[0] ?? throw new InvalidOperationException("Missing output"),
-                }),
-                [typeof(Onnxify.BatchNormalization)] = static (name, inputs, outputs, attributes) => new Onnxify.BatchNormalization(name, new Onnxify.BatchNormalizationInputOutputOptions
+                    return new Onnxify.ScatterND(name, new Onnxify.ScatterNDInputOutputOptions
+                    {
+                        Data = inputs[0] ?? throw new InvalidOperationException("Missing data"),
+                        Indices = inputs[1] ?? throw new InvalidOperationException("Missing indices"),
+                        Updates = inputs[2] ?? throw new InvalidOperationException("Missing updates"),
+                        Reduction = GetReferenceAttribute<string>(attributes, "reduction") ?? "none",
+                        Output = outputs[0] ?? throw new InvalidOperationException("Missing output"),
+                    });
+                },
+                [typeof(Onnxify.BatchNormalization)] = static (name, inputs, outputs, attributes) =>
                 {
-                    X = inputs[0] ?? throw new InvalidOperationException("Missing X"),
-                    Scale = inputs[1] ?? throw new InvalidOperationException("Missing scale"),
-                    B = inputs[2] ?? throw new InvalidOperationException("Missing B"),
-                    InputMean = inputs[3] ?? throw new InvalidOperationException("Missing input mean"),
-                    InputVar = inputs[4] ?? throw new InvalidOperationException("Missing input variance"),
-                    Epsilon = GetAttribute<float>(attributes, "epsilon") ?? 1e-5f,
-                    Momentum = GetAttribute<float>(attributes, "momentum") ?? 0.9f,
-                    TrainingMode = GetAttribute<long>(attributes, "training_mode") ?? 0L,
-                    Y = outputs[0] ?? throw new InvalidOperationException("Missing Y"),
-                    RunningMean = outputs.Count > 1 && !string.IsNullOrEmpty(outputs[1]?.Name) ? outputs[1] : null,
-                    RunningVar = outputs.Count > 2 && !string.IsNullOrEmpty(outputs[2]?.Name) ? outputs[2] : null,
-                }),
-                [typeof(Onnxify.ConvTranspose)] = static (name, inputs, outputs, attributes) => new Onnxify.ConvTranspose(name, new Onnxify.ConvTransposeInputOutputOptions
+                    return new Onnxify.BatchNormalization(name, new Onnxify.BatchNormalizationInputOutputOptions
+                    {
+                        X = inputs[0] ?? throw new InvalidOperationException("Missing X"),
+                        Scale = inputs[1] ?? throw new InvalidOperationException("Missing scale"),
+                        B = inputs[2] ?? throw new InvalidOperationException("Missing B"),
+                        InputMean = inputs[3] ?? throw new InvalidOperationException("Missing input mean"),
+                        InputVar = inputs[4] ?? throw new InvalidOperationException("Missing input variance"),
+                        Epsilon = GetAttribute<float>(attributes, "epsilon") ?? 1e-5f,
+                        Momentum = GetAttribute<float>(attributes, "momentum") ?? 0.9f,
+                        TrainingMode = GetAttribute<long>(attributes, "training_mode") ?? 0L,
+                        Y = outputs[0] ?? throw new InvalidOperationException("Missing Y"),
+                        RunningMean = outputs.Count > 1 && !string.IsNullOrEmpty(outputs[1]?.Name) ? outputs[1] : null,
+                        RunningVar = outputs.Count > 2 && !string.IsNullOrEmpty(outputs[2]?.Name) ? outputs[2] : null,
+                    });
+                },
+                [typeof(Onnxify.ConvTranspose)] = static (name, inputs, outputs, attributes) =>
                 {
-                    X = inputs[0] ?? throw new InvalidOperationException("Missing X"),
-                    W = inputs[1] ?? throw new InvalidOperationException("Missing W"),
-                    B = inputs.Count > 2 && !string.IsNullOrEmpty(inputs[2]?.Name) ? inputs[2] : null,
-                    AutoPad = GetReferenceAttribute<string>(attributes, "auto_pad") ?? "NOTSET",
-                    Dilations = GetReferenceAttribute<long[]>(attributes, "dilations"),
-                    Group = GetAttribute<long>(attributes, "group") ?? 1L,
-                    KernelShape = GetReferenceAttribute<long[]>(attributes, "kernel_shape"),
-                    OutputPadding = GetReferenceAttribute<long[]>(attributes, "output_padding"),
-                    OutputShape = GetReferenceAttribute<long[]>(attributes, "output_shape"),
-                    Pads = GetReferenceAttribute<long[]>(attributes, "pads"),
-                    Strides = GetReferenceAttribute<long[]>(attributes, "strides"),
-                    Y = outputs[0] ?? throw new InvalidOperationException("Missing Y"),
-                }),
-                [typeof(Onnxify.GRU)] = static (name, inputs, outputs, attributes) => new Onnxify.GRU(name, new Onnxify.GRUInputOutputOptions
+                    return new Onnxify.ConvTranspose(name, new Onnxify.ConvTransposeInputOutputOptions
+                    {
+                        X = inputs[0] ?? throw new InvalidOperationException("Missing X"),
+                        W = inputs[1] ?? throw new InvalidOperationException("Missing W"),
+                        B = inputs.Count > 2 && !string.IsNullOrEmpty(inputs[2]?.Name) ? inputs[2] : null,
+                        AutoPad = GetReferenceAttribute<string>(attributes, "auto_pad") ?? "NOTSET",
+                        Dilations = GetReferenceAttribute<long[]>(attributes, "dilations"),
+                        Group = GetAttribute<long>(attributes, "group") ?? 1L,
+                        KernelShape = GetReferenceAttribute<long[]>(attributes, "kernel_shape"),
+                        OutputPadding = GetReferenceAttribute<long[]>(attributes, "output_padding"),
+                        OutputShape = GetReferenceAttribute<long[]>(attributes, "output_shape"),
+                        Pads = GetReferenceAttribute<long[]>(attributes, "pads"),
+                        Strides = GetReferenceAttribute<long[]>(attributes, "strides"),
+                        Y = outputs[0] ?? throw new InvalidOperationException("Missing Y"),
+                    });
+                },
+                [typeof(Onnxify.GRU)] = static (name, inputs, outputs, attributes) =>
                 {
-                    X = inputs[0] ?? throw new InvalidOperationException("Missing X"),
-                    W = inputs[1] ?? throw new InvalidOperationException("Missing W"),
-                    R = inputs[2] ?? throw new InvalidOperationException("Missing R"),
-                    B = inputs.Count > 3 && !string.IsNullOrEmpty(inputs[3]?.Name) ? inputs[3] : null,
-                    SequenceLens = inputs.Count > 4 && !string.IsNullOrEmpty(inputs[4]?.Name) ? inputs[4] : null,
-                    InitialH = inputs.Count > 5 && !string.IsNullOrEmpty(inputs[5]?.Name) ? inputs[5] : null,
-                    ActivationAlpha = GetReferenceAttribute<float[]>(attributes, "activation_alpha"),
-                    ActivationBeta = GetReferenceAttribute<float[]>(attributes, "activation_beta"),
-                    Activations = GetReferenceAttribute<string[]>(attributes, "activations"),
-                    Clip = GetAttribute<float>(attributes, "clip"),
-                    Direction = GetReferenceAttribute<string>(attributes, "direction") ?? "forward",
-                    HiddenSize = GetAttribute<long>(attributes, "hidden_size"),
-                    Layout = GetAttribute<long>(attributes, "layout") ?? 0L,
-                    LinearBeforeReset = GetAttribute<long>(attributes, "linear_before_reset") ?? 0L,
-                    Y = outputs.Count > 0 && !string.IsNullOrEmpty(outputs[0]?.Name) ? outputs[0] : null,
-                    YH = outputs.Count > 1 && !string.IsNullOrEmpty(outputs[1]?.Name) ? outputs[1] : null,
-                }),
+                    return new Onnxify.GRU(name, new Onnxify.GRUInputOutputOptions
+                    {
+                        X = inputs[0] ?? throw new InvalidOperationException("Missing X"),
+                        W = inputs[1] ?? throw new InvalidOperationException("Missing W"),
+                        R = inputs[2] ?? throw new InvalidOperationException("Missing R"),
+                        B = inputs.Count > 3 && !string.IsNullOrEmpty(inputs[3]?.Name) ? inputs[3] : null,
+                        SequenceLens = inputs.Count > 4 && !string.IsNullOrEmpty(inputs[4]?.Name) ? inputs[4] : null,
+                        InitialH = inputs.Count > 5 && !string.IsNullOrEmpty(inputs[5]?.Name) ? inputs[5] : null,
+                        ActivationAlpha = GetReferenceAttribute<float[]>(attributes, "activation_alpha"),
+                        ActivationBeta = GetReferenceAttribute<float[]>(attributes, "activation_beta"),
+                        Activations = GetReferenceAttribute<string[]>(attributes, "activations"),
+                        Clip = GetAttribute<float>(attributes, "clip"),
+                        Direction = GetReferenceAttribute<string>(attributes, "direction") ?? "forward",
+                        HiddenSize = GetAttribute<long>(attributes, "hidden_size"),
+                        Layout = GetAttribute<long>(attributes, "layout") ?? 0L,
+                        LinearBeforeReset = GetAttribute<long>(attributes, "linear_before_reset") ?? 0L,
+                        Y = outputs.Count > 0 && !string.IsNullOrEmpty(outputs[0]?.Name) ? outputs[0] : null,
+                        YH = outputs.Count > 1 && !string.IsNullOrEmpty(outputs[1]?.Name) ? outputs[1] : null,
+                    });
+                },
                 [typeof(Onnxify.Cos)] = static (name, inputs, outputs, onnxAttributes) =>
                 {
                     var attributes = onnxAttributes.ToDictionary(attribute => attribute.Name, attribute => attribute.GetValue(), StringComparer.Ordinal);
@@ -1004,14 +1039,17 @@ namespace Onnxify.Compiler.Operators
                         }
                     );
                 },
-                [typeof(Onnxify.ReduceSum)] = static (name, inputs, outputs, attributes) => new Onnxify.ReduceSum(name, new Onnxify.ReduceSumInputOutputOptions
+                [typeof(Onnxify.ReduceSum)] = static (name, inputs, outputs, attributes) =>
                 {
-                    Data = inputs[0] ?? throw new InvalidOperationException("Missing data"),
-                    Axes = inputs.Count > 1 && !string.IsNullOrEmpty(inputs[1]?.Name) ? inputs[1] : null,
-                    Keepdims = GetAttribute<long>(attributes, "keepdims") ?? 1L,
-                    NoopWithEmptyAxes = GetAttribute<long>(attributes, "noop_with_empty_axes") ?? 0L,
-                    Reduced = outputs[0] ?? throw new InvalidOperationException("Missing reduced output"),
-                }),
+                    return new Onnxify.ReduceSum(name, new Onnxify.ReduceSumInputOutputOptions
+                    {
+                        Data = inputs[0] ?? throw new InvalidOperationException("Missing data"),
+                        Axes = inputs.Count > 1 && !string.IsNullOrEmpty(inputs[1]?.Name) ? inputs[1] : null,
+                        Keepdims = GetAttribute<long>(attributes, "keepdims") ?? 1L,
+                        NoopWithEmptyAxes = GetAttribute<long>(attributes, "noop_with_empty_axes") ?? 0L,
+                        Reduced = outputs[0] ?? throw new InvalidOperationException("Missing reduced output"),
+                    });
+                },
                 [typeof(Onnxify.Reshape)] = static (name, inputs, outputs, onnxAttributes) =>
                 {
                     var attributes = onnxAttributes.ToDictionary(attribute => attribute.Name, attribute => attribute.GetValue(), StringComparer.Ordinal);
@@ -1114,114 +1152,143 @@ namespace Onnxify.Compiler.Operators
                     });
                 },
                 [typeof(Onnxify.Identity)] = static (name, inputs, outputs, _) =>
-                    new Onnxify.Identity(name, new Onnxify.IdentityInputOutputOptions
-                    {
-                        Input = inputs[0] ?? throw new InvalidOperationException("Missing input"),
-                        Output = outputs[0] ?? throw new InvalidOperationException("Missing output"),
-                    }),
-                [typeof(Onnxify.LayerNormalization)] = static (name, inputs, outputs, onnxAttributes) =>
                 {
-                    var attributes = onnxAttributes.ToDictionary(attribute => attribute.Name, attribute => attribute.GetValue(), StringComparer.Ordinal);
-                    return new Onnxify.LayerNormalization(name, new Onnxify.LayerNormalizationInputOutputOptions
+                    return new Onnxify.Identity(name, new Onnxify.IdentityInputOutputOptions
+                        {
+                            Input = inputs[0] ?? throw new InvalidOperationException("Missing input"),
+                            Output = outputs[0] ?? throw new InvalidOperationException("Missing output"),
+                        });
+                    },
+                    [typeof(Onnxify.LayerNormalization)] = static (name, inputs, outputs, onnxAttributes) =>
+                    {
+                        var attributes = onnxAttributes.ToDictionary(attribute => attribute.Name, attribute => attribute.GetValue(), StringComparer.Ordinal);
+                        return new Onnxify.LayerNormalization(name, new Onnxify.LayerNormalizationInputOutputOptions
+                        {
+                            X = inputs[0] ?? throw new InvalidOperationException("Missing X"),
+                            Scale = inputs[1] ?? throw new InvalidOperationException("Missing Scale"),
+                            B = inputs.Count > 2 ? inputs[2] : null,
+                            Axis = (long?)attributes.GetValueOrDefault("axis"),
+                            Epsilon = (float?)attributes.GetValueOrDefault("epsilon"),
+                            StashType = (long?)attributes.GetValueOrDefault("stash_type"),
+                            Y = outputs[0] ?? throw new InvalidOperationException("Missing Y"),
+                            Mean = outputs.Count > 1 ? outputs[1] : null,
+                            InvStdDev = outputs.Count > 2 ? outputs[2] : null,
+                        });
+                    },
+                    [typeof(Onnxify.Shape)] = static (name, inputs, outputs, onnxAttributes) =>
+                    {
+                        var attributes = onnxAttributes.ToDictionary(attribute => attribute.Name, attribute => attribute.GetValue(), StringComparer.Ordinal);
+                        return new Onnxify.Shape(name, new Onnxify.ShapeInputOutputOptions
+                        {
+                            Data = inputs[0] ?? throw new InvalidOperationException("Missing data"),
+                            Start = (long?)attributes.GetValueOrDefault("start"),
+                            End = (long?)attributes.GetValueOrDefault("end"),
+                            OutputShape = outputs[0] ?? throw new InvalidOperationException("Missing shape output"),
+                        });
+                    },
+                    [typeof(Onnxify.Softmax)] = static (name, inputs, outputs, onnxAttributes) =>
+                    {
+                        var attributes = onnxAttributes.ToDictionary(attribute => attribute.Name, attribute => attribute.GetValue(), StringComparer.Ordinal);
+                        return new Onnxify.Softmax(name, new Onnxify.SoftmaxInputOutputOptions
+                        {
+                            Input = inputs[0] ?? throw new InvalidOperationException("Missing input"),
+                            Axis = (long?)attributes.GetValueOrDefault("axis"),
+                            Output = outputs[0] ?? throw new InvalidOperationException("Missing output"),
+                        });
+                    },
+                    [typeof(Onnxify.Dropout)] = static (name, inputs, outputs, onnxAttributes) =>
+                    {
+                        var attributes = onnxAttributes.ToDictionary(attribute => attribute.Name, attribute => attribute.GetValue(), StringComparer.Ordinal);
+                        return new Onnxify.Dropout(name, new Onnxify.DropoutInputOutputOptions
+                        {
+                            Data = inputs[0] ?? throw new InvalidOperationException("Missing data"),
+                            Ratio = inputs.Count > 1 ? inputs[1] : null,
+                            TrainingMode = inputs.Count > 2 ? inputs[2] : null,
+                            Seed = (long?)attributes.GetValueOrDefault("seed"),
+                            Output = outputs[0] ?? throw new InvalidOperationException("Missing output"),
+                            Mask = outputs.Count > 1 ? outputs[1] : null,
+                        });
+                    },
+                    [typeof(Onnxify.BitwiseAnd)] = static (name, inputs, outputs, _) =>
+                    {
+                        return new Onnxify.BitwiseAnd(name, new Onnxify.BitwiseAndInputOutputOptions
+                    {
+                        A = inputs[0] ?? throw new InvalidOperationException("Missing A"),
+                        B = inputs[1] ?? throw new InvalidOperationException("Missing B"),
+                        C = outputs[0] ?? throw new InvalidOperationException("Missing C"),
+                    });
+                },
+                [typeof(Onnxify.BitwiseOr)] = static (name, inputs, outputs, _) =>
+                {
+                    return new Onnxify.BitwiseOr(name, new Onnxify.BitwiseOrInputOutputOptions
+                    {
+                        A = inputs[0] ?? throw new InvalidOperationException("Missing A"),
+                        B = inputs[1] ?? throw new InvalidOperationException("Missing B"),
+                        C = outputs[0] ?? throw new InvalidOperationException("Missing C"),
+                    });
+                },
+                [typeof(Onnxify.BitwiseXor)] = static (name, inputs, outputs, _) =>
+                {
+                    return new Onnxify.BitwiseXor(name, new Onnxify.BitwiseXorInputOutputOptions
+                    {
+                        A = inputs[0] ?? throw new InvalidOperationException("Missing A"),
+                        B = inputs[1] ?? throw new InvalidOperationException("Missing B"),
+                        C = outputs[0] ?? throw new InvalidOperationException("Missing C"),
+                    });
+                },
+                [typeof(Onnxify.BitwiseNot)] = static (name, inputs, outputs, _) =>
+                {
+                    return new Onnxify.BitwiseNot(name, new Onnxify.BitwiseNotInputOutputOptions
                     {
                         X = inputs[0] ?? throw new InvalidOperationException("Missing X"),
-                        Scale = inputs[1] ?? throw new InvalidOperationException("Missing Scale"),
-                        B = inputs.Count > 2 ? inputs[2] : null,
-                        Axis = (long?)attributes.GetValueOrDefault("axis"),
-                        Epsilon = (float?)attributes.GetValueOrDefault("epsilon"),
-                        StashType = (long?)attributes.GetValueOrDefault("stash_type"),
                         Y = outputs[0] ?? throw new InvalidOperationException("Missing Y"),
-                        Mean = outputs.Count > 1 ? outputs[1] : null,
-                        InvStdDev = outputs.Count > 2 ? outputs[2] : null,
                     });
                 },
-                [typeof(Onnxify.Shape)] = static (name, inputs, outputs, onnxAttributes) =>
+                [typeof(Onnxify.BitShift)] = static (name, inputs, outputs, attributes) =>
                 {
-                    var attributes = onnxAttributes.ToDictionary(attribute => attribute.Name, attribute => attribute.GetValue(), StringComparer.Ordinal);
-                    return new Onnxify.Shape(name, new Onnxify.ShapeInputOutputOptions
+                    return new Onnxify.BitShift(name, new Onnxify.BitShiftInputOutputOptions
                     {
-                        Data = inputs[0] ?? throw new InvalidOperationException("Missing data"),
-                        Start = (long?)attributes.GetValueOrDefault("start"),
-                        End = (long?)attributes.GetValueOrDefault("end"),
-                        OutputShape = outputs[0] ?? throw new InvalidOperationException("Missing shape output"),
+                        X = inputs[0] ?? throw new InvalidOperationException("Missing X"),
+                        Y = inputs[1] ?? throw new InvalidOperationException("Missing Y"),
+                        Z = outputs[0] ?? throw new InvalidOperationException("Missing Z"),
+                        Direction = attributes.Single(static attribute => string.Equals(attribute.Name, "direction", StringComparison.Ordinal)).GetValue() as string
+                            ?? throw new InvalidOperationException("Missing direction"),
                     });
                 },
-                [typeof(Onnxify.Softmax)] = static (name, inputs, outputs, onnxAttributes) =>
+                [typeof(Onnxify.If)] = static (name, inputs, outputs, attributes) =>
                 {
-                    var attributes = onnxAttributes.ToDictionary(attribute => attribute.Name, attribute => attribute.GetValue(), StringComparer.Ordinal);
-                    return new Onnxify.Softmax(name, new Onnxify.SoftmaxInputOutputOptions
+                    return new Onnxify.If(name, new Onnxify.IfInputOutputOptions
                     {
-                        Input = inputs[0] ?? throw new InvalidOperationException("Missing input"),
-                        Axis = (long?)attributes.GetValueOrDefault("axis"),
-                        Output = outputs[0] ?? throw new InvalidOperationException("Missing output"),
+                        Cond = inputs[0] ?? throw new InvalidOperationException("Missing Cond"),
+                        ElseBranch = attributes.Single(static attribute => string.Equals(attribute.Name, "else_branch", StringComparison.Ordinal)).GetValue() as OnnxGraph
+                            ?? throw new InvalidOperationException("Missing else_branch"),
+                        ThenBranch = attributes.Single(static attribute => string.Equals(attribute.Name, "then_branch", StringComparison.Ordinal)).GetValue() as OnnxGraph
+                            ?? throw new InvalidOperationException("Missing then_branch"),
+                        Out = outputs.Select(static output => output ?? throw new InvalidOperationException("Missing If output")).ToArray(),
                     });
                 },
-                [typeof(Onnxify.Dropout)] = static (name, inputs, outputs, onnxAttributes) =>
+                [typeof(Onnxify.Loop)] = static (name, inputs, outputs, attributes) =>
                 {
-                    var attributes = onnxAttributes.ToDictionary(attribute => attribute.Name, attribute => attribute.GetValue(), StringComparer.Ordinal);
-                    return new Onnxify.Dropout(name, new Onnxify.DropoutInputOutputOptions
+                    return new Onnxify.Loop(name, new Onnxify.LoopInputOutputOptions
                     {
-                        Data = inputs[0] ?? throw new InvalidOperationException("Missing data"),
-                        Ratio = inputs.Count > 1 ? inputs[1] : null,
-                        TrainingMode = inputs.Count > 2 ? inputs[2] : null,
-                        Seed = (long?)attributes.GetValueOrDefault("seed"),
-                        Output = outputs[0] ?? throw new InvalidOperationException("Missing output"),
-                        Mask = outputs.Count > 1 ? outputs[1] : null,
+                        M = inputs[0],
+                        Cond = inputs[1],
+                        VInitial = inputs.Skip(2).Select(static input => input ?? throw new InvalidOperationException("Missing loop-carried input")).ToArray(),
+                        Body = attributes.Single(static attribute => string.Equals(attribute.Name, "body", StringComparison.Ordinal)).GetValue() as OnnxGraph
+                            ?? throw new InvalidOperationException("Missing body"),
+                        VFinalAndScanOutputs = outputs.Select(static output => output ?? throw new InvalidOperationException("Missing Loop output")).ToArray(),
                     });
                 },
-                [typeof(Onnxify.BitwiseAnd)] = static (name, inputs, outputs, _) => new Onnxify.BitwiseAnd(name, new Onnxify.BitwiseAndInputOutputOptions
-                {
-                    A = inputs[0] ?? throw new InvalidOperationException("Missing A"),
-                    B = inputs[1] ?? throw new InvalidOperationException("Missing B"),
-                    C = outputs[0] ?? throw new InvalidOperationException("Missing C"),
-                }),
-                [typeof(Onnxify.BitwiseOr)] = static (name, inputs, outputs, _) => new Onnxify.BitwiseOr(name, new Onnxify.BitwiseOrInputOutputOptions
-                {
-                    A = inputs[0] ?? throw new InvalidOperationException("Missing A"),
-                    B = inputs[1] ?? throw new InvalidOperationException("Missing B"),
-                    C = outputs[0] ?? throw new InvalidOperationException("Missing C"),
-                }),
-                [typeof(Onnxify.BitwiseXor)] = static (name, inputs, outputs, _) => new Onnxify.BitwiseXor(name, new Onnxify.BitwiseXorInputOutputOptions
-                {
-                    A = inputs[0] ?? throw new InvalidOperationException("Missing A"),
-                    B = inputs[1] ?? throw new InvalidOperationException("Missing B"),
-                    C = outputs[0] ?? throw new InvalidOperationException("Missing C"),
-                }),
-                [typeof(Onnxify.BitwiseNot)] = static (name, inputs, outputs, _) => new Onnxify.BitwiseNot(name, new Onnxify.BitwiseNotInputOutputOptions
-                {
-                    X = inputs[0] ?? throw new InvalidOperationException("Missing X"),
-                    Y = outputs[0] ?? throw new InvalidOperationException("Missing Y"),
-                }),
-                [typeof(Onnxify.BitShift)] = static (name, inputs, outputs, attributes) => new Onnxify.BitShift(name, new Onnxify.BitShiftInputOutputOptions
-                {
-                    X = inputs[0] ?? throw new InvalidOperationException("Missing X"),
-                    Y = inputs[1] ?? throw new InvalidOperationException("Missing Y"),
-                    Z = outputs[0] ?? throw new InvalidOperationException("Missing Z"),
-                    Direction = attributes.Single(static attribute => string.Equals(attribute.Name, "direction", StringComparison.Ordinal)).GetValue() as string
-                        ?? throw new InvalidOperationException("Missing direction"),
-                }),
-                [typeof(Onnxify.If)] = static (name, inputs, outputs, attributes) => new Onnxify.If(name, new Onnxify.IfInputOutputOptions
-                {
-                    Cond = inputs[0] ?? throw new InvalidOperationException("Missing Cond"),
-                    ElseBranch = attributes.Single(static attribute => string.Equals(attribute.Name, "else_branch", StringComparison.Ordinal)).GetValue() as OnnxGraph
-                        ?? throw new InvalidOperationException("Missing else_branch"),
-                    ThenBranch = attributes.Single(static attribute => string.Equals(attribute.Name, "then_branch", StringComparison.Ordinal)).GetValue() as OnnxGraph
-                        ?? throw new InvalidOperationException("Missing then_branch"),
-                    Out = outputs.Select(static output => output ?? throw new InvalidOperationException("Missing If output")).ToArray(),
-                }),
-                [typeof(Onnxify.Loop)] = static (name, inputs, outputs, attributes) => new Onnxify.Loop(name, new Onnxify.LoopInputOutputOptions
-                {
-                    M = inputs[0],
-                    Cond = inputs[1],
-                    VInitial = inputs.Skip(2).Select(static input => input ?? throw new InvalidOperationException("Missing loop-carried input")).ToArray(),
-                    Body = attributes.Single(static attribute => string.Equals(attribute.Name, "body", StringComparison.Ordinal)).GetValue() as OnnxGraph
-                        ?? throw new InvalidOperationException("Missing body"),
-                    VFinalAndScanOutputs = outputs.Select(static output => output ?? throw new InvalidOperationException("Missing Loop output")).ToArray(),
-                }),
                 [typeof(Onnxify.LSTM)] = static (name, inputs, outputs, attributes) =>
                 {
-                    IOnnxGraphEdge? GetInput(int index) => inputs.Count > index ? inputs[index] : null;
-                    IOnnxGraphEdge? GetOutput(int index) => outputs.Count > index ? outputs[index] : null;
+                    IOnnxGraphEdge? GetInput(int index)
+                    {
+                        return inputs.Count > index ? inputs[index] : null;
+                    }
+                    IOnnxGraphEdge? GetOutput(int index)
+                    {
+                        return outputs.Count > index ? outputs[index] : null;
+                    }
                     return new Onnxify.LSTM(name, new Onnxify.LSTMInputOutputOptions
                     {
                         X = inputs[0] ?? throw new InvalidOperationException("Missing X"),
@@ -1245,62 +1312,77 @@ namespace Onnxify.Compiler.Operators
                         Layout = GetAttribute<long>(attributes, "layout"),
                     });
                 },
-                [typeof(Onnxify.QuantizeLinear)] = static (name, inputs, outputs, attributes) => new Onnxify.QuantizeLinear(name, new Onnxify.QuantizeLinearInputOutputOptions
+                [typeof(Onnxify.QuantizeLinear)] = static (name, inputs, outputs, attributes) =>
                 {
-                    X = inputs[0] ?? throw new InvalidOperationException("Missing X"),
-                    YScale = inputs[1] ?? throw new InvalidOperationException("Missing YScale"),
-                    YZeroPoint = inputs.Count > 2 ? inputs[2] : null,
-                    Y = outputs[0] ?? throw new InvalidOperationException("Missing Y"),
-                    Axis = GetAttribute<long>(attributes, "axis"),
-                    BlockSize = GetAttribute<long>(attributes, "block_size"),
-                    OutputDtype = GetAttribute<long>(attributes, "output_dtype"),
-                    Precision = GetAttribute<long>(attributes, "precision"),
-                    Saturate = GetAttribute<long>(attributes, "saturate"),
-                }),
-                [typeof(Onnxify.DequantizeLinear)] = static (name, inputs, outputs, attributes) => new Onnxify.DequantizeLinear(name, new Onnxify.DequantizeLinearInputOutputOptions
+                    return new Onnxify.QuantizeLinear(name, new Onnxify.QuantizeLinearInputOutputOptions
+                    {
+                        X = inputs[0] ?? throw new InvalidOperationException("Missing X"),
+                        YScale = inputs[1] ?? throw new InvalidOperationException("Missing YScale"),
+                        YZeroPoint = inputs.Count > 2 ? inputs[2] : null,
+                        Y = outputs[0] ?? throw new InvalidOperationException("Missing Y"),
+                        Axis = GetAttribute<long>(attributes, "axis"),
+                        BlockSize = GetAttribute<long>(attributes, "block_size"),
+                        OutputDtype = GetAttribute<long>(attributes, "output_dtype"),
+                        Precision = GetAttribute<long>(attributes, "precision"),
+                        Saturate = GetAttribute<long>(attributes, "saturate"),
+                    });
+                },
+                [typeof(Onnxify.DequantizeLinear)] = static (name, inputs, outputs, attributes) =>
                 {
-                    X = inputs[0] ?? throw new InvalidOperationException("Missing X"),
-                    XScale = inputs[1] ?? throw new InvalidOperationException("Missing XScale"),
-                    XZeroPoint = inputs.Count > 2 ? inputs[2] : null,
-                    Y = outputs[0] ?? throw new InvalidOperationException("Missing Y"),
-                    Axis = GetAttribute<long>(attributes, "axis"),
-                    BlockSize = GetAttribute<long>(attributes, "block_size"),
-                    OutputDtype = GetAttribute<long>(attributes, "output_dtype"),
-                }),
-                [typeof(Onnxify.LRN)] = static (name, inputs, outputs, attributes) => new Onnxify.LRN(name, new Onnxify.LRNInputOutputOptions
+                    return new Onnxify.DequantizeLinear(name, new Onnxify.DequantizeLinearInputOutputOptions
+                    {
+                        X = inputs[0] ?? throw new InvalidOperationException("Missing X"),
+                        XScale = inputs[1] ?? throw new InvalidOperationException("Missing XScale"),
+                        XZeroPoint = inputs.Count > 2 ? inputs[2] : null,
+                        Y = outputs[0] ?? throw new InvalidOperationException("Missing Y"),
+                        Axis = GetAttribute<long>(attributes, "axis"),
+                        BlockSize = GetAttribute<long>(attributes, "block_size"),
+                        OutputDtype = GetAttribute<long>(attributes, "output_dtype"),
+                    });
+                },
+                [typeof(Onnxify.LRN)] = static (name, inputs, outputs, attributes) =>
                 {
-                    X = inputs[0] ?? throw new InvalidOperationException("Missing X"),
-                    Alpha = GetAttribute<float>(attributes, "alpha"),
-                    Beta = GetAttribute<float>(attributes, "beta"),
-                    Bias = GetAttribute<float>(attributes, "bias"),
-                    Size = GetAttribute<long>(attributes, "size") ?? 5L,
-                    Y = outputs[0] ?? throw new InvalidOperationException("Missing Y"),
-                }),
-                [typeof(Onnxify.MaxPool)] = static (name, inputs, outputs, attributes) => new Onnxify.MaxPool(name, new Onnxify.MaxPoolInputOutputOptions
+                    return new Onnxify.LRN(name, new Onnxify.LRNInputOutputOptions
+                    {
+                        X = inputs[0] ?? throw new InvalidOperationException("Missing X"),
+                        Alpha = GetAttribute<float>(attributes, "alpha"),
+                        Beta = GetAttribute<float>(attributes, "beta"),
+                        Bias = GetAttribute<float>(attributes, "bias"),
+                        Size = GetAttribute<long>(attributes, "size") ?? 5L,
+                        Y = outputs[0] ?? throw new InvalidOperationException("Missing Y"),
+                    });
+                },
+                [typeof(Onnxify.MaxPool)] = static (name, inputs, outputs, attributes) =>
                 {
-                    X = inputs[0] ?? throw new InvalidOperationException("Missing X"),
-                    AutoPad = GetReferenceAttribute<string>(attributes, "auto_pad"),
-                    CeilMode = GetAttribute<long>(attributes, "ceil_mode"),
-                    Dilations = GetReferenceAttribute<long[]>(attributes, "dilations"),
-                    KernelShape = GetReferenceAttribute<long[]>(attributes, "kernel_shape") ?? [1L, 1L],
-                    Pads = GetReferenceAttribute<long[]>(attributes, "pads"),
-                    StorageOrder = GetAttribute<long>(attributes, "storage_order"),
-                    Strides = GetReferenceAttribute<long[]>(attributes, "strides"),
-                    Y = outputs[0] ?? throw new InvalidOperationException("Missing Y"),
-                    Indices = outputs.Count > 1 ? outputs[1] : null,
-                }),
-                [typeof(Onnxify.Constant)] = static (name, _, outputs, attributes) => new Onnxify.Constant(name, new Onnxify.ConstantInputOutputOptions
+                    return new Onnxify.MaxPool(name, new Onnxify.MaxPoolInputOutputOptions
+                    {
+                        X = inputs[0] ?? throw new InvalidOperationException("Missing X"),
+                        AutoPad = GetReferenceAttribute<string>(attributes, "auto_pad"),
+                        CeilMode = GetAttribute<long>(attributes, "ceil_mode"),
+                        Dilations = GetReferenceAttribute<long[]>(attributes, "dilations"),
+                        KernelShape = GetReferenceAttribute<long[]>(attributes, "kernel_shape") ?? [1L, 1L],
+                        Pads = GetReferenceAttribute<long[]>(attributes, "pads"),
+                        StorageOrder = GetAttribute<long>(attributes, "storage_order"),
+                        Strides = GetReferenceAttribute<long[]>(attributes, "strides"),
+                        Y = outputs[0] ?? throw new InvalidOperationException("Missing Y"),
+                        Indices = outputs.Count > 1 ? outputs[1] : null,
+                    });
+                },
+                [typeof(Onnxify.Constant)] = static (name, _, outputs, attributes) =>
                 {
-                    SparseValue = GetReferenceAttribute<OnnxSparseTensor>(attributes, "sparse_value"),
-                    Value = GetReferenceAttribute<OnnxTensor>(attributes, "value"),
-                    ValueFloat = GetAttribute<float>(attributes, "value_float"),
-                    ValueFloats = GetReferenceAttribute<float[]>(attributes, "value_floats"),
-                    ValueInt = GetAttribute<long>(attributes, "value_int"),
-                    ValueInts = GetReferenceAttribute<long[]>(attributes, "value_ints"),
-                    ValueString = GetReferenceAttribute<string>(attributes, "value_string"),
-                    ValueStrings = GetReferenceAttribute<string[]>(attributes, "value_strings"),
-                    Output = outputs[0] ?? throw new InvalidOperationException("Missing output"),
-                }),
+                    return new Onnxify.Constant(name, new Onnxify.ConstantInputOutputOptions
+                    {
+                        SparseValue = GetReferenceAttribute<OnnxSparseTensor>(attributes, "sparse_value"),
+                        Value = GetReferenceAttribute<OnnxTensor>(attributes, "value"),
+                        ValueFloat = GetAttribute<float>(attributes, "value_float"),
+                        ValueFloats = GetReferenceAttribute<float[]>(attributes, "value_floats"),
+                        ValueInt = GetAttribute<long>(attributes, "value_int"),
+                        ValueInts = GetReferenceAttribute<long[]>(attributes, "value_ints"),
+                        ValueString = GetReferenceAttribute<string>(attributes, "value_string"),
+                        ValueStrings = GetReferenceAttribute<string[]>(attributes, "value_strings"),
+                        Output = outputs[0] ?? throw new InvalidOperationException("Missing output"),
+                    });
+                },
             };
 
         public static TNode Create<TNode>(

@@ -46,3 +46,5 @@
 | [OXY-042](OXY-042.md) | Runtime Control Flow In Onnxify.Compiler | DONE | 64 human-hours | 2026-10-12 | 2026-11-20 |
 | [OXY-043](OXY-043.md) | External Weight Storage For Generated Compiler Modules | DONE | 24 human-hours | 2026-10-12 | 2026-10-13 |
 | [OXY-044](OXY-044.md) | Compile YOLO26s ONNX Through TorchSharp | DONE | 16 human-hours | 2026-12-14 | 2026-12-14 |
+| [OXY-045](OXY-045.md) | Per-Operator C# Scanning And Printing | TODO | 40 human-hours | 2026-12-14 | 2026-12-14 |
+| [OXY-046](OXY-046.md) | Generated Typed Node Factory for OnnxNode | TODO | 32 human-hours | 2026-12-14 | 2026-12-14 |
