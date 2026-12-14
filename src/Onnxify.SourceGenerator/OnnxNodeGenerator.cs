@@ -747,13 +747,13 @@ public class OnnxNodeGenerator : IIncrementalGenerator
                 private static readonly IReadOnlyDictionary<Type, Func<OnnxNode, OnnxNode>> _factories =
                     new Dictionary<Type, Func<OnnxNode, OnnxNode>>
                     {
-                        {{string.Join(",\n", typedNodeFactoryEntries).Indent(6)}},
+                        {{string.Join(",\n", typedNodeFactoryEntries).Indent(4)}},
                     };
 
                 private static readonly IReadOnlyDictionary<Type, long> _structureMinimumVersions =
                     new Dictionary<Type, long>
                     {
-                        {{string.Join(",\n", typedNodeStructureMinimumVersions).Indent(6)}},
+                        {{string.Join(",\n", typedNodeStructureMinimumVersions).Indent(4)}},
                     };
 
                 /// <summary>
