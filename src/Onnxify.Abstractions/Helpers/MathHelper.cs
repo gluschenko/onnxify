@@ -1,4 +1,4 @@
-﻿namespace Onnxify.Helpers;
+namespace Onnxify.Abstractions.Helpers;
 
 /// <summary>
 /// Contains bit-level floating-point helpers used by ONNX low-precision numeric encoders.

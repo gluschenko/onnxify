@@ -2,13 +2,8 @@ using System.Collections;
 using System.Reflection;
 using Onnxify;
 using Onnxify.Compiler.Operators;
-using Onnxify.Data.Numerics;
+using Onnxify.Abstractions.Helpers;
 using Onnxify.Helpers;
-#if NET8_0_OR_GREATER
-using Half = System.Half;
-#else
-using Half = Onnxify.Data.Numerics.Float16;
-#endif
 
 namespace Onnxify.Compiler;
 
@@ -2412,8 +2407,14 @@ internal static class CompilerElementTypeMap
             return new CompilerComplexLiteral(elementType, real, imaginary);
         }
 
-        if (elementType is CompilerElementType.BFloat16
-            or CompilerElementType.Float8E4M3FN
+        if (elementType is CompilerElementType.BFloat16)
+        {
+            return new CompilerPackedScalarLiteral(
+                elementType,
+                BFloat16Helper.ToEncoded((BFloat16)value));
+        }
+
+        if (elementType is CompilerElementType.Float8E4M3FN
             or CompilerElementType.Float8E4M3FNUZ
             or CompilerElementType.Float8E5M2
             or CompilerElementType.Float8E5M2FNUZ
@@ -2518,6 +2519,11 @@ internal static class CompilerElementTypeMap
 
     private static object CreatePacked(CompilerPackedScalarLiteral literal)
     {
+        if (literal.ElementType is CompilerElementType.BFloat16)
+        {
+            return BFloat16Helper.FromEncoded(checked((ushort)literal.EncodedValue));
+        }
+
         var type = ToSystemType(literal.ElementType);
         var encodedFactory = type.GetMethod(
             "FromEncoded",
@@ -2574,7 +2580,7 @@ internal static class CompilerElementTypeMap
     )
     {
         object? converted;
-        if (targetType == typeof(Half))
+        if (targetType == typeof(Float16))
         {
             converted = OnnxNumericConversions.Float16FromSingle((float)ToDouble(value));
         }
@@ -2596,7 +2602,7 @@ internal static class CompilerElementTypeMap
     {
         return value switch
         {
-            Half half => OnnxNumericConversions.Float16ToSingle(half),
+            Float16 half => OnnxNumericConversions.Float16ToSingle(half),
             _ => Convert.ToDouble(value),
         };
     }

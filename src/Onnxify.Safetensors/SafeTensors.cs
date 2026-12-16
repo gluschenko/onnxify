@@ -4,12 +4,12 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
-using Onnxify.Helpers;
-using Onnxify.Data.Numerics;
+using Onnxify.Abstractions.Data.Numerics;
+using Onnxify.Abstractions.Helpers;
 #if NET5_0_OR_GREATER
 using Half = System.Half;
 #else
-using Half = Onnxify.Data.Numerics.Float16;
+using Half = Onnxify.Abstractions.Data.Numerics.Float16;
 #endif
 
 namespace Onnxify.Safetensors;
@@ -26,6 +26,22 @@ public sealed class SafeTensors
     private const int MAX_HEADER_SIZE = 100_000_000;
     private const int LENGTH_PREFIX_SIZE = sizeof(ulong);
     private static readonly UTF8Encoding _strictUtf8 = new(false, true);
+    private static readonly IReadOnlyDictionary<Type, DataType> CLR_TYPE_TO_DATA_TYPE = new Dictionary<Type, DataType>
+    {
+        [typeof(bool)] = DataType.Bool,
+        [typeof(byte)] = DataType.U8,
+        [typeof(sbyte)] = DataType.I8,
+        [typeof(short)] = DataType.I16,
+        [typeof(ushort)] = DataType.U16,
+        [typeof(Half)] = DataType.F16,
+        [typeof(BFloat16)] = DataType.Bf16,
+        [typeof(int)] = DataType.I32,
+        [typeof(uint)] = DataType.U32,
+        [typeof(float)] = DataType.F32,
+        [typeof(double)] = DataType.F64,
+        [typeof(long)] = DataType.I64,
+        [typeof(ulong)] = DataType.U64,
+    };
 
     private readonly Dictionary<string, TensorView> _tensors;
     private readonly Dictionary<string, string> _metadataEntries;
@@ -427,51 +443,55 @@ public sealed class SafeTensors
             return;
         }
 
-        var onnxType = OnnxElementTypeMap.GetDataType(elementType!);
-        var dataType = ToDataType(onnxType);
-        switch (onnxType)
+        if (elementType is null)
         {
-            case Onnx.TensorProto.Types.DataType.Bool:
+            throw new NotSupportedException("Safetensors values with no element type are not supported.");
+        }
+
+        var dataType = GetDataType(elementType);
+        switch (dataType)
+        {
+            case DataType.Bool:
                 SetTensorPayload(tensorName, dataType, ShapeOrVector(values.Length, shape), BooleansToBytes((bool[])values));
                 return;
-            case Onnx.TensorProto.Types.DataType.Uint8:
+            case DataType.U8:
                 SetTensorPayload(tensorName, dataType, ShapeOrVector(values.Length, shape), ((byte[])values).ToArray());
                 return;
-            case Onnx.TensorProto.Types.DataType.Int8:
+            case DataType.I8:
                 SetUnmanagedTensor(tensorName, (sbyte[])values, dataType, shape);
                 return;
-            case Onnx.TensorProto.Types.DataType.Int16:
+            case DataType.I16:
                 SetUnmanagedTensor(tensorName, (short[])values, dataType, shape);
                 return;
-            case Onnx.TensorProto.Types.DataType.Uint16:
+            case DataType.U16:
                 SetUnmanagedTensor(tensorName, (ushort[])values, dataType, shape);
                 return;
-            case Onnx.TensorProto.Types.DataType.Float16:
+            case DataType.F16:
                 SetUnmanagedTensor(tensorName, (Half[])values, dataType, shape);
                 return;
-            case Onnx.TensorProto.Types.DataType.Bfloat16:
+            case DataType.Bf16:
                 SetUnmanagedTensor(tensorName, (BFloat16[])values, dataType, shape);
                 return;
-            case Onnx.TensorProto.Types.DataType.Int32:
+            case DataType.I32:
                 SetUnmanagedTensor(tensorName, (int[])values, dataType, shape);
                 return;
-            case Onnx.TensorProto.Types.DataType.Uint32:
+            case DataType.U32:
                 SetUnmanagedTensor(tensorName, (uint[])values, dataType, shape);
                 return;
-            case Onnx.TensorProto.Types.DataType.Float:
+            case DataType.F32:
                 SetUnmanagedTensor(tensorName, (float[])values, dataType, shape);
                 return;
-            case Onnx.TensorProto.Types.DataType.Double:
+            case DataType.F64:
                 SetUnmanagedTensor(tensorName, (double[])values, dataType, shape);
                 return;
-            case Onnx.TensorProto.Types.DataType.Int64:
+            case DataType.I64:
                 SetUnmanagedTensor(tensorName, (long[])values, dataType, shape);
                 return;
-            case Onnx.TensorProto.Types.DataType.Uint64:
+            case DataType.U64:
                 SetUnmanagedTensor(tensorName, (ulong[])values, dataType, shape);
                 return;
             default:
-                throw new NotSupportedException($"Safetensors values of type '{elementType?.FullName}' are not supported.");
+                throw new NotSupportedException($"Safetensors values of type '{elementType.FullName}' are not supported.");
         }
     }
 
@@ -515,22 +535,21 @@ public sealed class SafeTensors
             return (T[])(object)ToBooleanArray(tensor.Data.Span);
         }
 
-        var onnxType = OnnxElementTypeMap.GetDataType(type);
-        var expectedType = ToDataType(onnxType);
-        return onnxType switch
+        var expectedType = GetDataType(type);
+        return expectedType switch
         {
-            Onnx.TensorProto.Types.DataType.Uint8 => (T[])(object)GetUnmanagedValue<byte>(tensorName, tensor, expectedType),
-            Onnx.TensorProto.Types.DataType.Int8 => (T[])(object)GetUnmanagedValue<sbyte>(tensorName, tensor, expectedType),
-            Onnx.TensorProto.Types.DataType.Int16 => (T[])(object)GetUnmanagedValue<short>(tensorName, tensor, expectedType),
-            Onnx.TensorProto.Types.DataType.Uint16 => (T[])(object)GetUnmanagedValue<ushort>(tensorName, tensor, expectedType),
-            Onnx.TensorProto.Types.DataType.Float16 => (T[])(object)GetUnmanagedValue<Half>(tensorName, tensor, expectedType),
-            Onnx.TensorProto.Types.DataType.Bfloat16 => (T[])(object)GetUnmanagedValue<BFloat16>(tensorName, tensor, expectedType),
-            Onnx.TensorProto.Types.DataType.Int32 => (T[])(object)GetUnmanagedValue<int>(tensorName, tensor, expectedType),
-            Onnx.TensorProto.Types.DataType.Uint32 => (T[])(object)GetUnmanagedValue<uint>(tensorName, tensor, expectedType),
-            Onnx.TensorProto.Types.DataType.Float => (T[])(object)GetUnmanagedValue<float>(tensorName, tensor, expectedType),
-            Onnx.TensorProto.Types.DataType.Double => (T[])(object)GetUnmanagedValue<double>(tensorName, tensor, expectedType),
-            Onnx.TensorProto.Types.DataType.Int64 => (T[])(object)GetUnmanagedValue<long>(tensorName, tensor, expectedType),
-            Onnx.TensorProto.Types.DataType.Uint64 => (T[])(object)GetUnmanagedValue<ulong>(tensorName, tensor, expectedType),
+            DataType.U8 => (T[])(object)GetUnmanagedValue<byte>(tensorName, tensor, expectedType),
+            DataType.I8 => (T[])(object)GetUnmanagedValue<sbyte>(tensorName, tensor, expectedType),
+            DataType.I16 => (T[])(object)GetUnmanagedValue<short>(tensorName, tensor, expectedType),
+            DataType.U16 => (T[])(object)GetUnmanagedValue<ushort>(tensorName, tensor, expectedType),
+            DataType.F16 => (T[])(object)GetUnmanagedValue<Half>(tensorName, tensor, expectedType),
+            DataType.Bf16 => (T[])(object)GetUnmanagedValue<BFloat16>(tensorName, tensor, expectedType),
+            DataType.I32 => (T[])(object)GetUnmanagedValue<int>(tensorName, tensor, expectedType),
+            DataType.U32 => (T[])(object)GetUnmanagedValue<uint>(tensorName, tensor, expectedType),
+            DataType.F32 => (T[])(object)GetUnmanagedValue<float>(tensorName, tensor, expectedType),
+            DataType.F64 => (T[])(object)GetUnmanagedValue<double>(tensorName, tensor, expectedType),
+            DataType.I64 => (T[])(object)GetUnmanagedValue<long>(tensorName, tensor, expectedType),
+            DataType.U64 => (T[])(object)GetUnmanagedValue<ulong>(tensorName, tensor, expectedType),
             _ => throw new NotSupportedException($"Safetensors values of type '{type.FullName}' are not supported."),
         };
     }
@@ -768,23 +787,15 @@ public sealed class SafeTensors
         return MemoryMarshal.Cast<byte, T>(tensor.Data.Span).ToArray();
     }
 
-    private static DataType ToDataType(Onnx.TensorProto.Types.DataType dataType) => dataType switch
+    private static DataType GetDataType(Type elementType)
     {
-        Onnx.TensorProto.Types.DataType.Bool => DataType.Bool,
-        Onnx.TensorProto.Types.DataType.Uint8 => DataType.U8,
-        Onnx.TensorProto.Types.DataType.Int8 => DataType.I8,
-        Onnx.TensorProto.Types.DataType.Int16 => DataType.I16,
-        Onnx.TensorProto.Types.DataType.Uint16 => DataType.U16,
-        Onnx.TensorProto.Types.DataType.Float16 => DataType.F16,
-        Onnx.TensorProto.Types.DataType.Bfloat16 => DataType.Bf16,
-        Onnx.TensorProto.Types.DataType.Int32 => DataType.I32,
-        Onnx.TensorProto.Types.DataType.Uint32 => DataType.U32,
-        Onnx.TensorProto.Types.DataType.Float => DataType.F32,
-        Onnx.TensorProto.Types.DataType.Double => DataType.F64,
-        Onnx.TensorProto.Types.DataType.Int64 => DataType.I64,
-        Onnx.TensorProto.Types.DataType.Uint64 => DataType.U64,
-        _ => throw new NotSupportedException($"ONNX element type '{dataType}' is not supported by Safetensors."),
-    };
+        if (!CLR_TYPE_TO_DATA_TYPE.TryGetValue(elementType, out var dataType))
+        {
+            throw new NotSupportedException($"Safetensors values of type '{elementType.FullName}' are not supported.");
+        }
+
+        return dataType;
+    }
 
     private static void EnsureDataType(string tensorName, TensorView tensor, DataType expectedType)
     {
@@ -1150,7 +1161,7 @@ public sealed class SafeTensors
         var result = new float[ushortValues.Length];
         for (var i = 0; i < ushortValues.Length; i++)
         {
-            result[i] = BFloat16.FromEncoded(ushortValues[i]).ToSingle();
+            result[i] = BFloat16Helper.ToSingle(BFloat16Helper.FromEncoded(ushortValues[i]));
         }
 
         return result;

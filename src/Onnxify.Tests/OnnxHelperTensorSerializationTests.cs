@@ -1,4 +1,4 @@
-using Onnxify.Data.Numerics;
+using Onnxify.Abstractions.Data.Numerics;
 using Onnxify.Helpers;
 
 namespace Onnxify.Tests;

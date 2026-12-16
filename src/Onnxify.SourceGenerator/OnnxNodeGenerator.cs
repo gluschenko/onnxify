@@ -1,4 +1,4 @@
-﻿using System.Text;
+using System.Text;
 using System.Text.Json;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Text;
@@ -712,7 +712,13 @@ public class OnnxNodeGenerator : IIncrementalGenerator
             #if NET5_0_OR_GREATER
             using Half = global::System.Half;
             #else
-            using Half = global::Onnxify.Data.Numerics.Float16;
+            using Half = global::Onnxify.Abstractions.Data.Numerics.Float16;
+            #endif
+
+            #if NET11_0_OR_GREATER
+            using OnnxifyBFloat16 = global::System.Numerics.BFloat16;
+            #else
+            using OnnxifyBFloat16 = global::Onnxify.Abstractions.Data.Numerics.BFloat16;
             #endif
 
             using System;
@@ -720,7 +726,7 @@ public class OnnxNodeGenerator : IIncrementalGenerator
             using Onnx;
             using {{nameof(Onnxify)}}.Helpers;
             using {{nameof(Onnxify)}}.Data;
-            using {{nameof(Onnxify)}}.Data.Numerics;
+            using {{nameof(Onnxify)}}.Abstractions.Data.Numerics;
 
             {{domainClasses}}
 
@@ -850,7 +856,13 @@ public class OnnxNodeGenerator : IIncrementalGenerator
             #if NET5_0_OR_GREATER
             using Half = global::System.Half;
             #else
-            using Half = global::Onnxify.Data.Numerics.Float16;
+            using Half = global::Onnxify.Abstractions.Data.Numerics.Float16;
+            #endif
+
+            #if NET11_0_OR_GREATER
+            using OnnxifyBFloat16 = global::System.Numerics.BFloat16;
+            #else
+            using OnnxifyBFloat16 = global::Onnxify.Abstractions.Data.Numerics.BFloat16;
             #endif
 
             using System;
@@ -858,7 +870,7 @@ public class OnnxNodeGenerator : IIncrementalGenerator
             using Onnx;
             using {{namespaceName}};
             using {{nameof(Onnxify)}}.Data;
-            using {{nameof(Onnxify)}}.Data.Numerics;
+            using {{nameof(Onnxify)}}.Abstractions.Data.Numerics;
 
             namespace {{namespaceName}}
             {
@@ -1275,7 +1287,7 @@ public class OnnxNodeGenerator : IIncrementalGenerator
             "float" => "float",
             "double" => "double",
             "float16" => "Half",
-            "bfloat16" => "BFloat16",
+            "bfloat16" => "OnnxifyBFloat16",
 
             "float8e4m3fn" => "Float8E4M3FN",
             "float8e4m3fnuz" => "Float8E4M3FNUZ",

@@ -8,6 +8,7 @@
   </Folder>
   <Folder Name="/.docs/nuget/">
     <File Path="../.docs/nuget/Onnxify.Compiler.md" />
+    <File Path="../.docs/nuget/Onnxify.Abstractions.md" />
     <File Path="../.docs/nuget/Onnxify.CLI.md" />
     <File Path="../.docs/nuget/Onnxify.HuggingFace.md" />
     <File Path="../.docs/nuget/Onnxify.ModelGenerator.md" />
@@ -20,6 +21,7 @@
   </Folder>
   <Folder Name="/.docs/nuget/release-notes/">
     <File Path="../.docs/nuget/release-notes/Onnxify.Compiler.md" />
+    <File Path="../.docs/nuget/release-notes/Onnxify.Abstractions.md" />
     <File Path="../.docs/nuget/release-notes/Onnxify.CLI.md" />
     <File Path="../.docs/nuget/release-notes/Onnxify.HuggingFace.md" />
     <File Path="../.docs/nuget/release-notes/Onnxify.ModelGenerator.md" />
@@ -40,6 +42,7 @@
     <Project Path="Onnxify.TorchSharp.Observer/Onnxify.TorchSharp.Observer.csproj" Id="a26d657d-9f3f-4c46-a617-7bc76f5ffe4f" />
   </Folder>
   <Folder Name="/packages/">
+    <Project Path="Onnxify.Abstractions/Onnxify.Abstractions.csproj" Id="c86b7f0d-9c4e-4b42-8c21-76a0bd233471" />
     <Project Path="Onnxify.CLI/Onnxify.CLI.csproj" Id="dd170c00-1934-4565-8bdb-cd1e1f58c340" />
     <Project Path="Onnxify.HuggingFace/Onnxify.HuggingFace.csproj" Id="fe05030f-2a45-4320-b796-07693f81b8a0" />
     <Project Path="Onnxify.ML.TorchSharp/Onnxify.ML.TorchSharp.csproj" Id="46f9c991-61a8-4907-8d07-d3b927c35c01" />

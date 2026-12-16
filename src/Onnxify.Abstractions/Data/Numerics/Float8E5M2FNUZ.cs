@@ -1,6 +1,6 @@
-using Onnxify.Helpers;
+using Onnxify.Abstractions.Helpers;
 
-namespace Onnxify.Data.Numerics;
+namespace Onnxify.Abstractions.Data.Numerics;
 
 /// <summary>
 /// Represents the ONNX 8-bit <c>float8e5m2fnuz</c> tensor element format.

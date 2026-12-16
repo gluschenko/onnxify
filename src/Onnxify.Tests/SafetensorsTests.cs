@@ -1,6 +1,7 @@
-﻿using System.Buffers.Binary;
+using System.Buffers.Binary;
 using System.Text;
-using Onnxify.Data.Numerics;
+using Onnxify.Abstractions.Data.Numerics;
+using Onnxify.Abstractions.Helpers;
 using Onnxify.Helpers;
 using Onnxify.Safetensors;
 using SafeTensors = Onnxify.Safetensors.SafeTensors;
@@ -113,8 +114,8 @@ public class SafetensorsTests
         var safetensors = new SafeTensors();
         Array values = new BFloat16[]
         {
-            BFloat16.FromEncoded(0x3f80),
-            BFloat16.FromEncoded(0xc000),
+            BFloat16Helper.FromEncoded(0x3f80),
+            BFloat16Helper.FromEncoded(0xc000),
         };
 
         safetensors.SetTensor("bf16", values, 1, 2);
@@ -122,8 +123,8 @@ public class SafetensorsTests
 
         Assert.Equal(DataType.Bf16, loaded.Tensor("bf16").DataType);
         Assert.Equal([1, 2], loaded.Tensor("bf16").Shape);
-        Assert.Equal(new ushort[] { 0x3f80, 0xc000 }, loaded.Get<BFloat16>("bf16").Select(static value => value.Value));
-        Assert.Equal(new[] { 1f, -2f }, loaded.Get<BFloat16>("bf16").Select(static value => value.ToSingle()));
+        Assert.Equal(new ushort[] { 0x3f80, 0xc000 }, loaded.Get<BFloat16>("bf16").Select(static value => BFloat16Helper.ToEncoded(value)));
+        Assert.Equal(new[] { 1f, -2f }, loaded.Get<BFloat16>("bf16").Select(static value => BFloat16Helper.ToSingle(value)));
         Assert.Throws<InvalidOperationException>(() => loaded.Get<float>("bf16"));
     }
 

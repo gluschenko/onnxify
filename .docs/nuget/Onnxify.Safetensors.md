@@ -19,7 +19,7 @@ Modern ML workflows often keep model weights in `.safetensors` because the forma
 
 `Onnxify.Safetensors` exists to give .NET a dedicated safetensors surface for those tasks. It lets you read metadata, deserialize archives into zero-copy tensor views, slice tensor payloads, and serialize new safetensors files in a format-compatible way.
 
-The package targets .NET Standard 2.0, .NET 8, and .NET 10. Its typed APIs use `Onnxify.Data.Numerics.Float16` on .NET Standard 2.0 and the platform `System.Half` on modern .NET. Bfloat16 values use the shared `Onnxify.Data.Numerics.BFloat16` type from `Onnxify`.
+The package targets .NET Standard 2.0, .NET 8, .NET 10, and .NET 11. Its typed APIs use `Onnxify.Abstractions.Data.Numerics.Float16` on .NET Standard 2.0 and the platform `System.Half` on modern .NET. Bfloat16 values use `Onnxify.Abstractions.Data.Numerics.BFloat16` on .NET Standard 2.0, .NET 8, and .NET 10, and `System.Numerics.BFloat16` on .NET 11.
 
 ## What It Provides
 

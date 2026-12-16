@@ -1,4 +1,4 @@
-namespace Onnxify.Data.Numerics;
+namespace Onnxify.Abstractions.Data.Numerics;
 
 /// <summary>
 /// Represents one signed 4-bit ONNX integer tensor element.

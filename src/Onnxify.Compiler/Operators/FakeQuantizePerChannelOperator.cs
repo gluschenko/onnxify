@@ -316,7 +316,7 @@ internal sealed class FakeQuantizePerChannelOperator() : CompilerOperator(
             OnnxValue { Type: OnnxTensorType tensorType } when IsHalfType(tensorType.Type) => CompilerElementType.Float16,
             OnnxValue { Type: OnnxTensorType tensorType } when tensorType.Type == typeof(float) => CompilerElementType.Float32,
             OnnxValue { Type: OnnxTensorType tensorType } when tensorType.Type == typeof(double) => CompilerElementType.Float64,
-            OnnxValue { Type: OnnxTensorType tensorType } when tensorType.Type == typeof(global::Onnxify.Data.Numerics.BFloat16) => CompilerElementType.BFloat16,
+            OnnxValue { Type: OnnxTensorType tensorType } when tensorType.Type == typeof(BFloat16) => CompilerElementType.BFloat16,
             _ => throw new CompilerConversionException(CompilerDiagnosticCodes.Unsupported, "FakeQuantizePerChannelAffine requires known Float16, Float32, Float64, or BFloat16 input metadata."),
         };
 

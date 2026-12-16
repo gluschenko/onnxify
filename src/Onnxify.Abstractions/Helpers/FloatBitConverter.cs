@@ -1,4 +1,4 @@
-namespace Onnxify.Helpers;
+namespace Onnxify.Abstractions.Helpers;
 
 internal static class FloatBitConverter
 {

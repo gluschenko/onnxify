@@ -742,8 +742,8 @@ public sealed class ArithmeticCompilerTests
         var type = elementType switch
         {
             "Boolean" => OnnxTensorType.Create<bool>([2]),
-            "Complex64" => OnnxTensorType.Create<Onnxify.Data.Numerics.Complex64>([2]),
-            "Complex128" => OnnxTensorType.Create<Onnxify.Data.Numerics.Complex128>([2]),
+            "Complex64" => OnnxTensorType.Create<Onnxify.Abstractions.Data.Numerics.Complex64>([2]),
+            "Complex128" => OnnxTensorType.Create<Onnxify.Abstractions.Data.Numerics.Complex128>([2]),
             "UInt16" => OnnxTensorType.Create<ushort>([2]),
             "UInt32" => OnnxTensorType.Create<uint>([2]),
             _ => OnnxTensorType.Create<ulong>([2]),
@@ -920,7 +920,7 @@ public sealed class ArithmeticCompilerTests
         {
             "Boolean" => OnnxTensorType.Create<bool>([2]),
             "UInt32" => OnnxTensorType.Create<uint>([2]),
-            _ => OnnxTensorType.Create<Onnxify.Data.Numerics.Complex64>([2]),
+            _ => OnnxTensorType.Create<Onnxify.Abstractions.Data.Numerics.Complex64>([2]),
         };
         var unsupportedInput = model.Graph.AddInput("unsupported", unsupportedTensorType);
         var output = model.Graph.AddOutput("output", OnnxTensorType.Create<float>([2]));
@@ -1198,7 +1198,7 @@ public sealed class ArithmeticCompilerTests
         var type = elementType switch
         {
             "Boolean" => OnnxTensorType.Create<bool>([2]),
-            "Complex64" => OnnxTensorType.Create<Onnxify.Data.Numerics.Complex64>([2]),
+            "Complex64" => OnnxTensorType.Create<Onnxify.Abstractions.Data.Numerics.Complex64>([2]),
             "Int16" => OnnxTensorType.Create<short>([2]),
             _ => OnnxTensorType.Create<uint>([2]),
         };
@@ -1251,7 +1251,7 @@ public sealed class ArithmeticCompilerTests
         {
             "Boolean" => OnnxTensorType.Create<bool>([2]),
             "UInt8" => OnnxTensorType.Create<byte>([2]),
-            _ => OnnxTensorType.Create<Onnxify.Data.Numerics.Complex64>([2]),
+            _ => OnnxTensorType.Create<Onnxify.Abstractions.Data.Numerics.Complex64>([2]),
         };
         var left = model.Graph.AddInput("left", type);
         var right = model.Graph.AddInput("right", type);
@@ -6165,7 +6165,7 @@ public sealed class ArithmeticCompilerTests
     {
         static OnnxTensorType TensorType(string elementType, OnnxDimension[] dimensions) => elementType switch
         {
-            "BFloat16" => OnnxTensorType.Create<Onnxify.Data.Numerics.BFloat16>(dimensions),
+            "BFloat16" => OnnxTensorType.Create<BFloat16>(dimensions),
             "Boolean" => OnnxTensorType.Create<bool>(dimensions),
             "Float16" => OnnxTensorType.Create<Half>(dimensions),
             "Float32" => OnnxTensorType.Create<float>(dimensions),
@@ -7591,7 +7591,7 @@ public sealed class ArithmeticCompilerTests
             "Float64" => typeof(double),
             "UInt32" => typeof(uint),
             "UInt64" => typeof(ulong),
-            "BFloat16" => typeof(Onnxify.Data.Numerics.BFloat16),
+            "BFloat16" => typeof(BFloat16),
             _ => throw new ArgumentOutOfRangeException(nameof(targetType), targetType, "Unknown ONNX Cast target."),
         };
     }

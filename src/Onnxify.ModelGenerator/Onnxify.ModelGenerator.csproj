@@ -77,6 +77,9 @@
       <AnalyzerRuntimeDependency Include="$(TargetDir)Onnxify.Safetensors.dll" Condition="Exists('$(TargetDir)Onnxify.Safetensors.dll')" />
       <AnalyzerRuntimeDependency Include="$(TargetDir)Onnxify.Safetensors.pdb" Condition="Exists('$(TargetDir)Onnxify.Safetensors.pdb')" />
       <AnalyzerRuntimeDependency Include="$(TargetDir)Onnxify.Safetensors.xml" Condition="Exists('$(TargetDir)Onnxify.Safetensors.xml')" />
+      <AnalyzerRuntimeDependency Include="$(TargetDir)Onnxify.Abstractions.dll" Condition="Exists('$(TargetDir)Onnxify.Abstractions.dll')" />
+      <AnalyzerRuntimeDependency Include="$(TargetDir)Onnxify.Abstractions.pdb" Condition="Exists('$(TargetDir)Onnxify.Abstractions.pdb')" />
+      <AnalyzerRuntimeDependency Include="$(TargetDir)Onnxify.Abstractions.xml" Condition="Exists('$(TargetDir)Onnxify.Abstractions.xml')" />
       <AnalyzerRuntimeDependency Include="$(PkgSystem_Memory)\lib\netstandard2.0\System.Memory.dll" Condition="Exists('$(PkgSystem_Memory)\lib\netstandard2.0\System.Memory.dll')" />
       <AnalyzerRuntimeDependency Include="$(PkgSystem_Buffers)\lib\netstandard2.0\System.Buffers.dll" Condition="Exists('$(PkgSystem_Buffers)\lib\netstandard2.0\System.Buffers.dll')" />
       <AnalyzerRuntimeDependency Include="$(PkgSystem_Runtime_CompilerServices_Unsafe)\lib\netstandard2.0\System.Runtime.CompilerServices.Unsafe.dll" Condition="Exists('$(PkgSystem_Runtime_CompilerServices_Unsafe)\lib\netstandard2.0\System.Runtime.CompilerServices.Unsafe.dll')" />
@@ -123,6 +126,9 @@
       <TfmSpecificPackageFile Include="$(TargetDir)Onnxify.Safetensors.dll" PackagePath="analyzers/dotnet/cs" Condition="Exists('$(TargetDir)Onnxify.Safetensors.dll')" />
       <TfmSpecificPackageFile Include="$(TargetDir)Onnxify.Safetensors.pdb" PackagePath="analyzers/dotnet/cs" Condition="Exists('$(TargetDir)Onnxify.Safetensors.pdb')" />
       <TfmSpecificPackageFile Include="$(TargetDir)Onnxify.Safetensors.xml" PackagePath="analyzers/dotnet/cs" Condition="Exists('$(TargetDir)Onnxify.Safetensors.xml')" />
+      <TfmSpecificPackageFile Include="$(TargetDir)Onnxify.Abstractions.dll" PackagePath="analyzers/dotnet/cs" Condition="Exists('$(TargetDir)Onnxify.Abstractions.dll')" />
+      <TfmSpecificPackageFile Include="$(TargetDir)Onnxify.Abstractions.pdb" PackagePath="analyzers/dotnet/cs" Condition="Exists('$(TargetDir)Onnxify.Abstractions.pdb')" />
+      <TfmSpecificPackageFile Include="$(TargetDir)Onnxify.Abstractions.xml" PackagePath="analyzers/dotnet/cs" Condition="Exists('$(TargetDir)Onnxify.Abstractions.xml')" />
       <TfmSpecificPackageFile Include="$(PkgSystem_Memory)\lib\netstandard2.0\System.Memory.dll" PackagePath="analyzers/dotnet/cs" Condition="Exists('$(PkgSystem_Memory)\lib\netstandard2.0\System.Memory.dll')" />
       <TfmSpecificPackageFile Include="$(PkgSystem_Buffers)\lib\netstandard2.0\System.Buffers.dll" PackagePath="analyzers/dotnet/cs" Condition="Exists('$(PkgSystem_Buffers)\lib\netstandard2.0\System.Buffers.dll')" />
       <TfmSpecificPackageFile Include="$(PkgSystem_Runtime_CompilerServices_Unsafe)\lib\netstandard2.0\System.Runtime.CompilerServices.Unsafe.dll" PackagePath="analyzers/dotnet/cs" Condition="Exists('$(PkgSystem_Runtime_CompilerServices_Unsafe)\lib\netstandard2.0\System.Runtime.CompilerServices.Unsafe.dll')" />

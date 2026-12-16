@@ -1,9 +1,10 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Onnxify;
-using Onnxify.Data.Numerics;
+using Onnxify.Abstractions.Data.Numerics;
+using Onnxify.Abstractions.Helpers;
 using Onnxify.Helpers;
 
 namespace Onnxify.ProjectGenerator;
@@ -233,12 +234,25 @@ public sealed class OnnxProjectGenerator
         using System.IO;
         using Onnxify;
         using Onnxify.Data;
-        using Onnxify.Data.Numerics;
+        #if NET11_0_OR_GREATER
+        using BFloat16 = global::System.Numerics.BFloat16;
+        #else
+        using Onnxify.Abstractions.Data.Numerics;
+        #endif
 
         namespace {{namespaceName}};
 
         public static class {{className}}
         {
+            private static BFloat16 CreateBFloat16(float value)
+            {
+        #if NET11_0_OR_GREATER
+                return (BFloat16)value;
+        #else
+                return new BFloat16(value);
+        #endif
+            }
+
             public static void Main(string[] args)
             {
                 var model = {{factoryMethodName}}();
@@ -712,7 +726,7 @@ public sealed class OnnxProjectGenerator
 
     private static string RenderHalf(Half value) => $"(Half){RenderFloat((float)value)}";
 
-    private static string RenderBFloat16(BFloat16 value) => $"new BFloat16({RenderFloat(value.ToSingle())})";
+    private static string RenderBFloat16(BFloat16 value) => $"CreateBFloat16({RenderFloat(BFloat16Helper.ToSingle(value))})";
 
     private static string RenderFloat8E4M3FN(Float8E4M3FN value) => $"new Float8E4M3FN({RenderFloat(value.ToSingle())})";
 

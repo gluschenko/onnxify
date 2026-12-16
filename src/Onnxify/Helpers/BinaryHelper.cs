@@ -1,10 +1,11 @@
-﻿using System.Runtime.InteropServices;
+using System.Runtime.InteropServices;
 using Google.Protobuf;
-using Onnxify.Data.Numerics;
+using Onnxify.Abstractions.Data.Numerics;
+using Onnxify.Abstractions.Helpers;
 #if NET5_0_OR_GREATER
 using Half = System.Half;
 #else
-using Half = Onnxify.Data.Numerics.Float16;
+using Half = Onnxify.Abstractions.Data.Numerics.Float16;
 #endif
 
 namespace Onnxify.Helpers;
@@ -350,8 +351,7 @@ public static class BinaryHelper
 
         for (var i = 0; i < ushortSpan.Length; i++)
         {
-            var value = (uint)ushortSpan[i] << 16;
-            result[i] = new BFloat16(FloatBitConverter.Int32BitsToSingle((int)value));
+            result[i] = BFloat16Helper.FromEncoded(ushortSpan[i]);
         }
 
         return result;
@@ -363,8 +363,7 @@ public static class BinaryHelper
 
         for (var i = 0; i < data.Length; i++)
         {
-            var bits = (uint)FloatBitConverter.SingleToInt32Bits(data[i].ToSingle());
-            var bf = (ushort)(bits >> 16);
+            var bf = BFloat16Helper.ToEncoded(data[i]);
 
             buffer[i * 2] = (byte)(bf & 0xFF);
             buffer[i * 2 + 1] = (byte)(bf >> 8);

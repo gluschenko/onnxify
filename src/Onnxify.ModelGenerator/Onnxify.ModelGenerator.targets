@@ -9,6 +9,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Analyzer Include="$(MSBuildThisFileDirectory)bin\$(Configuration)\netstandard2.0\Onnxify.Abstractions.dll" Condition="Exists('$(MSBuildThisFileDirectory)bin\$(Configuration)\netstandard2.0\Onnxify.Abstractions.dll')" />
     <Analyzer Include="$(MSBuildThisFileDirectory)bin\$(Configuration)\netstandard2.0\Onnxify.Safetensors.dll" Condition="Exists('$(MSBuildThisFileDirectory)bin\$(Configuration)\netstandard2.0\Onnxify.Safetensors.dll')" />
     <Analyzer Include="$(MSBuildThisFileDirectory)bin\$(Configuration)\netstandard2.0\System.Memory.dll" Condition="Exists('$(MSBuildThisFileDirectory)bin\$(Configuration)\netstandard2.0\System.Memory.dll')" />
     <Analyzer Include="$(MSBuildThisFileDirectory)bin\$(Configuration)\netstandard2.0\System.Buffers.dll" Condition="Exists('$(MSBuildThisFileDirectory)bin\$(Configuration)\netstandard2.0\System.Buffers.dll')" />

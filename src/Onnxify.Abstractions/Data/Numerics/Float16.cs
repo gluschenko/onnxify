@@ -1,7 +1,7 @@
 #if !NET5_0_OR_GREATER
 using System.Runtime.InteropServices;
 
-namespace Onnxify.Data.Numerics;
+namespace Onnxify.Abstractions.Data.Numerics;
 
 /// <summary>Represents an IEEE 754 binary16 value using a portable encoded payload.</summary>
 [StructLayout(LayoutKind.Sequential, Pack = 1)]

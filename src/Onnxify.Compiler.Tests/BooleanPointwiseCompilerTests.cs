@@ -853,8 +853,8 @@ public sealed class BooleanPointwiseCompilerTests
     {
         var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
         var dimensions = new OnnxDimension[] { new OnnxDimension<long>(length) };
-        var input = model.Graph.AddInput("input", OnnxTensorType.Create<Onnxify.Data.Numerics.BFloat16>(dimensions));
-        var sign = model.Graph.AddValue("sign", OnnxTensorType.Create<Onnxify.Data.Numerics.BFloat16>(dimensions));
+        var input = model.Graph.AddInput("input", OnnxTensorType.Create<BFloat16>(dimensions));
+        var sign = model.Graph.AddValue("sign", OnnxTensorType.Create<BFloat16>(dimensions));
         var output = model.Graph.AddOutput("output", OnnxTensorType.Create<float>(dimensions));
         model.Graph.AddNode(new Onnxify.Sign("sign", new Onnxify.SignInputOutputOptions
         {
@@ -880,7 +880,7 @@ public sealed class BooleanPointwiseCompilerTests
             model.Save(path, overwrite: true);
             using var session = new InferenceSession(path);
             var rawInput = inputValues
-                .Select(static value => new Onnxify.Data.Numerics.BFloat16(value).Value)
+                .Select(static value => BFloat16Helper.ToEncoded(BFloat16Helper.FromSingle(value)))
                 .ToArray();
             var pin = System.Runtime.InteropServices.GCHandle.Alloc(rawInput, System.Runtime.InteropServices.GCHandleType.Pinned);
             try
@@ -1039,7 +1039,7 @@ public sealed class BooleanPointwiseCompilerTests
         // Runtime kernels: third_party/onnxruntime/onnxruntime/core/providers/cpu/tensor/isnan.cc and isinf.cc (BFloat16 registrations).
         var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
         var dimensions = new OnnxDimension[] { new OnnxDimension<long>(4) };
-        var input = model.Graph.AddInput("input", OnnxTensorType.Create<Onnxify.Data.Numerics.BFloat16>(dimensions));
+        var input = model.Graph.AddInput("input", OnnxTensorType.Create<BFloat16>(dimensions));
         var output = model.Graph.AddOutput("output", OnnxTensorType.Create<bool>(dimensions));
         var inf = model.Graph.AddValue("inf", OnnxTensorType.Create<bool>(dimensions));
         var notInf = model.Graph.AddValue("not_inf", OnnxTensorType.Create<bool>(dimensions));
@@ -1065,10 +1065,10 @@ public sealed class BooleanPointwiseCompilerTests
     {
         var inputValues = new[]
         {
-            new Onnxify.Data.Numerics.BFloat16(float.NegativeInfinity),
-            new Onnxify.Data.Numerics.BFloat16(-1f),
-            new Onnxify.Data.Numerics.BFloat16(float.PositiveInfinity),
-            new Onnxify.Data.Numerics.BFloat16(float.NaN),
+            BFloat16Helper.FromSingle(float.NegativeInfinity),
+            BFloat16Helper.FromSingle(-1f),
+            BFloat16Helper.FromSingle(float.PositiveInfinity),
+            BFloat16Helper.FromSingle(float.NaN),
         };
         var expected = opType switch
         {
@@ -1097,7 +1097,7 @@ public sealed class BooleanPointwiseCompilerTests
         Assert.True(generated.IsSuccess, FormatDiagnostics(generated.Diagnostics));
 
         using var eagerInput = global::TorchSharp.torch.tensor(
-            inputValues.Select(static value => value.ToSingle()).ToArray(),
+            inputValues.Select(static value => BFloat16Helper.ToSingle(value)).ToArray(),
             [inputValues.Length],
             dtype: global::TorchSharp.torch.ScalarType.BFloat16);
         using var eagerOutput = opType switch
@@ -1115,7 +1115,7 @@ public sealed class BooleanPointwiseCompilerTests
     {
         var model = OnnxModel.Create(new OnnxModelCreationOptions { Opset = 25 });
         var dimensions = new OnnxDimension[] { new OnnxDimension<long>(4) };
-        var input = model.Graph.AddInput("input", OnnxTensorType.Create<Onnxify.Data.Numerics.BFloat16>(dimensions));
+        var input = model.Graph.AddInput("input", OnnxTensorType.Create<BFloat16>(dimensions));
         var output = model.Graph.AddOutput("output", OnnxTensorType.Create<bool>(dimensions));
         var inf = model.Graph.AddValue("inf", OnnxTensorType.Create<bool>(dimensions));
         var notInf = model.Graph.AddValue("not_inf", OnnxTensorType.Create<bool>(dimensions));
@@ -2368,7 +2368,7 @@ public sealed class BooleanPointwiseCompilerTests
             CompilerElementType.Float16 => OnnxTensorType.Create<Half>(dimensions),
             CompilerElementType.Float32 => OnnxTensorType.Create<float>(dimensions),
             CompilerElementType.Float64 => OnnxTensorType.Create<double>(dimensions),
-            CompilerElementType.BFloat16 => OnnxTensorType.Create<Onnxify.Data.Numerics.BFloat16>(dimensions),
+            CompilerElementType.BFloat16 => OnnxTensorType.Create<BFloat16>(dimensions),
             CompilerElementType.Int8 => OnnxTensorType.Create<sbyte>(dimensions),
             CompilerElementType.Int16 => OnnxTensorType.Create<short>(dimensions),
             CompilerElementType.Int32 => OnnxTensorType.Create<int>(dimensions),
@@ -2423,7 +2423,7 @@ public sealed class BooleanPointwiseCompilerTests
             "Float16" => OnnxTensorType.Create<Half>(dimensions),
             "Float32" => OnnxTensorType.Create<float>(dimensions),
             "Float64" => OnnxTensorType.Create<double>(dimensions),
-            "BFloat16" => OnnxTensorType.Create<Onnxify.Data.Numerics.BFloat16>(dimensions),
+            "BFloat16" => OnnxTensorType.Create<BFloat16>(dimensions),
             "Int8" => OnnxTensorType.Create<sbyte>(dimensions),
             "Int16" => OnnxTensorType.Create<short>(dimensions),
             "Int32" => OnnxTensorType.Create<int>(dimensions),
@@ -3090,8 +3090,8 @@ public sealed class BooleanPointwiseCompilerTests
                 doubleValues,
                 [doubleValues.Length],
                 dtype: global::TorchSharp.torch.ScalarType.Float64),
-            Onnxify.Data.Numerics.BFloat16[] bfloat16Values => global::TorchSharp.torch.tensor(
-                bfloat16Values.Select(static value => value.ToSingle()).ToArray(),
+            BFloat16[] bfloat16Values => global::TorchSharp.torch.tensor(
+                bfloat16Values.Select(static value => BFloat16Helper.ToSingle(value)).ToArray(),
                 [bfloat16Values.Length],
                 dtype: global::TorchSharp.torch.ScalarType.BFloat16),
             _ => throw new ArgumentException($"Unsupported unary test input type '{typeof(TInput)}'.", nameof(inputValues)),
@@ -3119,9 +3119,9 @@ public sealed class BooleanPointwiseCompilerTests
             {
                 input = NamedOnnxValue.CreateFromTensor("input", new DenseTensor<double>(doubleValues, [doubleValues.Length]));
             }
-            else if (inputValues is Onnxify.Data.Numerics.BFloat16[] bfloat16Values)
+            else if (inputValues is BFloat16[] bfloat16Values)
             {
-                var rawInput = bfloat16Values.Select(static value => value.Value).ToArray();
+                var rawInput = bfloat16Values.Select(static value => BFloat16Helper.ToEncoded(value)).ToArray();
                 var pin = System.Runtime.InteropServices.GCHandle.Alloc(rawInput, System.Runtime.InteropServices.GCHandleType.Pinned);
                 try
                 {

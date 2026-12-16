@@ -1,6 +1,6 @@
-using Onnxify.Helpers;
+using Onnxify.Abstractions.Helpers;
 
-namespace Onnxify.Data.Numerics;
+namespace Onnxify.Abstractions.Data.Numerics;
 
 /// <summary>
 /// Represents the ONNX 4-bit <c>float4e2m1</c> tensor element format.

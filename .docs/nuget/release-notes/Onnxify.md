@@ -1,5 +1,6 @@
 ## 0.4.0
 
+- Moved shared numeric value types to the `Onnxify.Abstractions.Data.Numerics` namespace and `MathHelper` to `Onnxify.Abstractions.Helpers`. This changes the public fully qualified type names. Existing source and binaries using the old namespaces must be updated.
 - Added generated `FromOnnxNode(...)` factories for typed operator nodes and `OnnxNodeFactory.Create<TNode>(...)` for dispatching generic nodes to their typed representations.
 - Updated the package version for the coordinated Onnxify 0.4.0 release.
 

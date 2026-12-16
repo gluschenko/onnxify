@@ -1,4 +1,4 @@
-namespace Onnxify.Data.Numerics;
+namespace Onnxify.Abstractions.Data.Numerics;
 
 /// <summary>
 /// Represents an ONNX <c>complex64</c> tensor element as single-precision real and imaginary components.

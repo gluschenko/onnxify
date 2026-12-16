@@ -178,7 +178,7 @@ public sealed class CastLikeCompilerTests
         "Boolean" => OnnxTensorType.Create<bool>(shape),
         "Float16" => OnnxTensorType.Create<Half>(shape),
         "Float64" => OnnxTensorType.Create<double>(shape),
-        "BFloat16" => OnnxTensorType.Create<Onnxify.Data.Numerics.BFloat16>(shape),
+        "BFloat16" => OnnxTensorType.Create<BFloat16>(shape),
         _ => throw new ArgumentOutOfRangeException(nameof(elementType), elementType, "Unsupported CastLike test type."),
     };
 
@@ -299,7 +299,7 @@ public sealed class CastLikeCompilerTests
             "Boolean" => NamedOnnxValue.CreateFromTensor("target", new DenseTensor<bool>(new bool[length], [length])),
             "Float16" => NamedOnnxValue.CreateFromTensor("target", new DenseTensor<global::Microsoft.ML.OnnxRuntime.Float16>(new global::Microsoft.ML.OnnxRuntime.Float16[length], [length])),
             "Float64" => NamedOnnxValue.CreateFromTensor("target", new DenseTensor<double>(new double[length], [length])),
-            "BFloat16" => NamedOnnxValue.CreateFromTensor("target", new DenseTensor<Onnxify.Data.Numerics.BFloat16>(new Onnxify.Data.Numerics.BFloat16[length], [length])),
+            "BFloat16" => NamedOnnxValue.CreateFromTensor("target", new DenseTensor<BFloat16>(new BFloat16[length], [length])),
             _ => throw new ArgumentOutOfRangeException(nameof(elementType), elementType, "Unsupported CastLike test type."),
         };
     }

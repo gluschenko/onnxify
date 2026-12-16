@@ -1,4 +1,4 @@
-using Onnxify.Data.Numerics;
+using Onnxify.Abstractions.Data.Numerics;
 using Onnxify.ProjectGenerator;
 
 namespace Onnxify.Tests;
@@ -274,7 +274,7 @@ public sealed class OnnxProjectGeneratorTests
             Assert.Empty(result.TensorFilePaths);
 
             var programText = File.ReadAllText(result.ProgramFilePath);
-            Assert.Contains("using Onnxify.Data.Numerics;", programText);
+            Assert.Contains("using Onnxify.Abstractions.Data.Numerics;", programText);
             Assert.DoesNotContain("internal static class TensorDataLoader", programText);
             Assert.Contains("value: [new Float8E4M3FN(", programText);
             Assert.Contains("value: [new Float4E2M1(", programText);

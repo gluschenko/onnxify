@@ -1,4 +1,4 @@
-﻿using Onnxify.Helpers;
+using Onnxify.Abstractions.Helpers;
 
 namespace Onnxify.Tests;
 

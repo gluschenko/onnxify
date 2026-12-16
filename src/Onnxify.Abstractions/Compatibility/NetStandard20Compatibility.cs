@@ -117,8 +117,8 @@ namespace Onnxify
             unchecked
             {
                 var hash = 17;
-                hash = (hash * 31) + EqualityComparer<T1>.Default.GetHashCode(value1!);
-                hash = (hash * 31) + EqualityComparer<T2>.Default.GetHashCode(value2!);
+                hash = (hash * 31) + (value1 is null ? 0 : EqualityComparer<T1>.Default.GetHashCode(value1));
+                hash = (hash * 31) + (value2 is null ? 0 : EqualityComparer<T2>.Default.GetHashCode(value2));
                 return hash;
             }
         }
@@ -147,7 +147,7 @@ namespace Onnxify
     }
 }
 
-namespace Onnxify.Data.Numerics
+namespace Onnxify.Abstractions.Data.Numerics
 {
     internal static class MathF
     {
@@ -162,6 +162,21 @@ namespace Onnxify.Data.Numerics
         public static float Round(float value) => (float)Math.Round(value);
 
         public static float Round(float value, MidpointRounding mode) => (float)Math.Round(value, mode);
+    }
+}
+
+namespace System.Diagnostics.CodeAnalysis
+{
+    [AttributeUsage(AttributeTargets.Parameter, Inherited = false)]
+    internal sealed class MaybeNullWhenAttribute(bool returnValue) : Attribute
+    {
+        public bool ReturnValue { get; } = returnValue;
+    }
+
+    [AttributeUsage(AttributeTargets.Parameter, Inherited = false)]
+    internal sealed class NotNullWhenAttribute(bool returnValue) : Attribute
+    {
+        public bool ReturnValue { get; } = returnValue;
     }
 }
 #endif

@@ -1,11 +1,11 @@
-﻿using Google.Protobuf;
+using Google.Protobuf;
 using Google.Protobuf.Collections;
 using Onnx;
-using Onnxify.Data.Numerics;
+using Onnxify.Abstractions.Data.Numerics;
 #if NET5_0_OR_GREATER
 using Half = System.Half;
 #else
-using Half = Onnxify.Data.Numerics.Float16;
+using Half = Onnxify.Abstractions.Data.Numerics.Float16;
 #endif
 
 namespace Onnxify.Helpers;

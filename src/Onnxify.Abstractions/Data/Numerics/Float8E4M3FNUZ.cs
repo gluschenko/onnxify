@@ -1,4 +1,4 @@
-namespace Onnxify.Data.Numerics;
+namespace Onnxify.Abstractions.Data.Numerics;
 
 /// <summary>
 /// Represents the ONNX 8-bit <c>float8e4m3fnuz</c> tensor element format.

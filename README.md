@@ -35,7 +35,7 @@ See [`TORCH_OPERATOR_COVERAGE.md`](TORCH_OPERATOR_COVERAGE.md) for the current T
 
 ## Requirements
 
-- .NET 8 SDK + .NET 10 SDK
+- .NET 8 SDK + .NET 10 SDK + .NET 11 SDK
 - Windows 11 or Linux-based system
 - NuGet packages are cross-platform for consumer projects
 
@@ -158,3 +158,4 @@ Restart Codex after installation so it picks up the new or refreshed skill files
 ## License
 
 This repository is licensed under the terms of the [LICENSE](LICENSE) file.
+

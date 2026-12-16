@@ -4,7 +4,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.OnnxRuntime.Tensors;
 using Onnxify.Compiler;
-using Onnxify.Data.Numerics;
+using Onnxify.Abstractions.Data.Numerics;
 using Onnxify.Safetensors;
 using Onnxify;
 

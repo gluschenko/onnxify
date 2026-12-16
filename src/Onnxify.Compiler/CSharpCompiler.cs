@@ -2686,6 +2686,11 @@ internal sealed class CSharpSourcePrinter
         Line("using System.IO;");
         Line("using System.Globalization;");
         Line("using global::Onnxify;");
+#if NET11_0_OR_GREATER
+        Line("using BFloat16 = global::System.Numerics.BFloat16;");
+#else
+        Line("using BFloat16 = global::Onnxify.Abstractions.Data.Numerics.BFloat16;");
+#endif
         if (_options.WeightStorage == CompilerWeightStorageKind.Safetensors)
         {
             Line("using global::Onnxify.Safetensors;");
@@ -2700,6 +2705,17 @@ internal sealed class CSharpSourcePrinter
         Line($"public sealed class {_options.ClassName} : {ModuleBaseType()}");
         Line("{");
         _indent++;
+        Line("private static float BFloat16ToSingle(BFloat16 value)");
+        Line("{");
+        _indent++;
+#if NET11_0_OR_GREATER
+        Line("return (float)value;");
+#else
+        Line("return value.ToSingle();");
+#endif
+        _indent--;
+        Line("}");
+        Line();
         var hasInitializers = CompilerWeightSelection.Select(_tree, _options.WeightStorage).Count > 0;
         if (hasInitializers)
         {
@@ -3002,7 +3018,7 @@ internal sealed class CSharpSourcePrinter
                 Line($"if ({localName}.DataType != typeof({clrType})) throw new InvalidDataException(\"ONNX initializer '{Escape(member.Name)}' has an unexpected data type.\");");
                 Line($"if (!{localName}.Shape.SequenceEqual({expectedShape})) throw new InvalidDataException(\"ONNX initializer '{Escape(member.Name)}' has an unexpected shape.\");");
                 var conversion = elementType == CompilerElementType.BFloat16
-                    ? $"((global::Onnxify.Data.Numerics.BFloat16)(value ?? throw new InvalidDataException(\"ONNX initializer '{Escape(member.Name)}' contains a null value.\"))).ToSingle()"
+                    ? $"BFloat16ToSingle((BFloat16)(value ?? throw new InvalidDataException(\"ONNX initializer '{Escape(member.Name)}' contains a null value.\")))"
                     : $"({clrType})(value ?? throw new InvalidDataException(\"ONNX initializer '{Escape(member.Name)}' contains a null value.\"))";
                 Line($"var {localName}Values = {localName}.Values.Select(static value => {conversion}).ToArray();");
             }
@@ -3017,7 +3033,7 @@ internal sealed class CSharpSourcePrinter
                 Line($"if (!{tensorLocalName}.Shape.SequenceEqual({expectedSafetensorsShape})) throw new InvalidDataException(\"Safetensors tensor '{Escape(member.Name)}' has an unexpected shape.\");");
                 if (elementType == CompilerElementType.BFloat16)
                 {
-                    Line($"var {localName}Values = __safetensorsWeights.Get<global::Onnxify.Data.Numerics.BFloat16>(\"{Escape(member.Name)}\").Select(static value => value.ToSingle()).ToArray();");
+                    Line($"var {localName}Values = __safetensorsWeights.Get<BFloat16>(\"{Escape(member.Name)}\").Select(static value => BFloat16ToSingle(value)).ToArray();");
                 }
                 else
                 {

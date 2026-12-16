@@ -1,7 +1,7 @@
 using Onnxify;
 using Onnxify.Compiler;
 using Microsoft.ML.OnnxRuntime;
-using CompilerBFloat16 = Onnxify.Data.Numerics.BFloat16;
+
 
 namespace Onnxify.Compiler.Tests;
 
@@ -35,7 +35,7 @@ public sealed class OnnxCompilerTests
 
         var imported = Compiler.CreateTreeFromOnnx(model, "memory.onnx");
 
-        Assert.True(imported.IsSuccess);
+        Assert.True(imported.IsSuccess, string.Join(" | ", imported.Diagnostics.Select(static diagnostic => diagnostic.Message)));
         var tree = imported.Value!;
         Assert.Equal("minimal", tree.Name);
         Assert.Equal("graph-document", tree.Document);
@@ -88,7 +88,7 @@ public sealed class OnnxCompilerTests
         Assert.Equal(typeof(OnnxNode), ((CompilerOnnxStep)result.Value.Operations[0]).Node.GetType());
 
         var emitted = Compiler.GenerateOnnx(result.Value!);
-        Assert.True(emitted.IsSuccess);
+        Assert.True(emitted.IsSuccess, string.Join(" | ", emitted.Diagnostics.Select(static diagnostic => diagnostic.Message)));
         Assert.Equal("CustomOp", emitted.Value!.Graph.Nodes.Single().OpType);
         Assert.Contains(emitted.Diagnostics, diagnostic =>
             diagnostic.Code == CompilerDiagnosticCodes.Unsupported
@@ -363,16 +363,17 @@ public sealed class OnnxCompilerTests
         var source = model.Graph.AddTensor(
             "bfloat",
             [2L],
-            [CompilerBFloat16.FromEncoded(0x3F80), CompilerBFloat16.FromEncoded(0x4000)]);
+            [BFloat16Helper.FromEncoded(0x3F80), BFloat16Helper.FromEncoded(0x4000)]);
 
         var imported = Compiler.CreateTreeFromOnnx(model);
-        var emitted = Compiler.GenerateOnnx(imported.Value!);
-
-        Assert.True(imported.IsSuccess);
-        Assert.True(emitted.IsSuccess);
-        var values = Assert.IsType<OnnxTensor<CompilerBFloat16>>(emitted.Value!.Graph.Initializers.Single()).Value.ToArray();
-        Assert.Equal((ushort)0x3F80, values[0].Value);
-        Assert.Equal((ushort)0x4000, values[1].Value);
+        Assert.True(imported.IsSuccess, string.Join(" | ", imported.Diagnostics.Select(static diagnostic => diagnostic.Message)));
+        var tree = imported.Value ?? throw new InvalidOperationException("Compiler import did not return a computation tree.");
+        var emitted = Compiler.GenerateOnnx(tree);
+        Assert.True(emitted.IsSuccess, string.Join(" | ", emitted.Diagnostics.Select(static diagnostic => diagnostic.Message)));
+        var outputModel = emitted.Value ?? throw new InvalidOperationException("ONNX generation did not return a model.");
+        var values = Assert.IsType<OnnxTensor<BFloat16>>(outputModel.Graph.Initializers.Single()).Value.ToArray();
+        Assert.Equal((ushort)0x3F80, BFloat16Helper.ToEncoded(values[0]));
+        Assert.Equal((ushort)0x4000, BFloat16Helper.ToEncoded(values[1]));
         _ = source;
     }
 

@@ -1,6 +1,6 @@
-using Onnxify.Helpers;
+using Onnxify.Abstractions.Helpers;
 
-namespace Onnxify.Data.Numerics;
+namespace Onnxify.Abstractions.Data.Numerics;
 
 /// <summary>
 /// Represents the ONNX <c>bfloat16</c> tensor element format using the upper 16 bits of an IEEE 754 single-precision value.

@@ -14,7 +14,7 @@ permissions:
 
 env:
   CONFIGURATION: Release
-  DOTNET_VERSION: 10.0.x
+  DOTNET_VERSION: 11.0.x
   DOTNET_CLI_HOME: ${{ github.workspace }}/.dotnet
   DOTNET_NOLOGO: true
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: 1
@@ -43,6 +43,11 @@ jobs:
           dotnet-version: 8.0.x
 
       - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Setup .NET 11 SDK
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
@@ -100,6 +105,25 @@ jobs:
           --logger "trx;LogFileName=Onnxify.Tests.net10.0.trx"
           --logger "console;verbosity=detailed"
           --diag "${{ runner.temp }}/vstest-net10.log"
+          --blame
+          --blame-crash
+          --blame-hang
+          --blame-hang-timeout 5m
+
+      - name: Run tests (net11.0)
+        env:
+          DOTNET_DbgEnableMiniDump: 1
+          DOTNET_DbgMiniDumpType: 4
+          DOTNET_DbgMiniDumpName: ${{ runner.temp }}/dotnet-crash-net11-%p.dmp
+        run: >
+          dotnet test src/Onnxify.Tests/Onnxify.Tests.csproj
+          --configuration ${{ env.CONFIGURATION }}
+          --framework net11.0
+          --no-build
+          --no-restore
+          --logger "trx;LogFileName=Onnxify.Tests.net11.0.trx"
+          --logger "console;verbosity=detailed"
+          --diag "${{ runner.temp }}/vstest-net11.log"
           --blame
           --blame-crash
           --blame-hang

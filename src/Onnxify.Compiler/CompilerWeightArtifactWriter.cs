@@ -1,11 +1,6 @@
 using Onnxify.Safetensors;
 using Onnxify.Helpers;
-using Onnxify.Data.Numerics;
-#if NET5_0_OR_GREATER
-using Half = System.Half;
-#else
-using Half = Onnxify.Data.Numerics.Float16;
-#endif
+using Onnxify.Abstractions.Helpers;
 
 namespace Onnxify.Compiler;
 
@@ -34,7 +29,7 @@ internal static class CompilerWeightArtifactWriter
             {
                 values = tensor.Values
                     .Cast<CompilerPackedScalarLiteral>()
-                    .Select(static value => BFloat16.FromEncoded(checked((ushort)value.EncodedValue)))
+                    .Select(static value => BFloat16Helper.FromEncoded(checked((ushort)value.EncodedValue)))
                     .ToArray();
             }
             else
