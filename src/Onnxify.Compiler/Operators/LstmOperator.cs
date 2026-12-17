@@ -1,3 +1,6 @@
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Onnxify;
 using Onnxify.Compiler.Helpers;
 using Onnxify.Compiler.Operators.Helpers;
@@ -23,6 +26,59 @@ internal sealed class LstmOperator : CompilerOperator<Onnxify.LSTM>
     public override IReadOnlyList<string> AttributeNames => _attributes;
     protected override bool AllowsEmptyOptionalInputs => true;
     protected override bool AllowsEmptyOptionalOutputs => true;
+
+    public override bool TryRewriteTorchSharpModuleCall(
+        CompilerTorchSharpChildModuleDescriptor childModule,
+        string childName,
+        InvocationExpressionSyntax invocation,
+        out ExpressionSyntax? rewrittenExpression)
+    {
+        if (!childModule.TypeName.EndsWith(".LSTM", StringComparison.Ordinal)
+            || childModule.Module is null
+            || invocation.ArgumentList.Arguments.Count < 1
+            || !TryGetIntegerSetting(childModule.Module, "_hidden_size", out var hiddenSize)
+            || !TryGetIntegerSetting(childModule.Module, "_num_layers", out var layerCount)
+            || layerCount != 1
+            || !TryGetBooleanSetting(childModule.Module, "_bidirectional", out var bidirectional)
+            || !TryGetBooleanSetting(childModule.Module, "_batch_first", out var batchFirst))
+        {
+            rewrittenExpression = null;
+            return false;
+        }
+
+        var arguments = new List<ArgumentSyntax>
+        {
+            invocation.ArgumentList.Arguments[0],
+            SyntaxFactory.Argument(SyntaxFactory.ParseExpression($"{childName}.__oxy_W")),
+            SyntaxFactory.Argument(SyntaxFactory.ParseExpression($"{childName}.__oxy_R")),
+            SyntaxFactory.Argument(SyntaxFactory.ParseExpression($"{childName}.__oxy_B")),
+            SyntaxFactory.Argument(SyntaxFactory.LiteralExpression(
+                SyntaxKind.NumericLiteralExpression,
+                SyntaxFactory.Literal(hiddenSize))),
+            SyntaxFactory.Argument(SyntaxFactory.LiteralExpression(
+                SyntaxKind.StringLiteralExpression,
+                SyntaxFactory.Literal(bidirectional ? "bidirectional" : "forward"))),
+            SyntaxFactory.Argument(SyntaxFactory.LiteralExpression(
+                SyntaxKind.NumericLiteralExpression,
+                SyntaxFactory.Literal(0))),
+        };
+        var target = batchFirst
+            ? "torch.nn.functional.lstm_batch_first"
+            : "torch.nn.functional.lstm";
+        rewrittenExpression = SyntaxFactory.InvocationExpression(
+            SyntaxFactory.ParseExpression(target),
+            SyntaxFactory.ArgumentList(SyntaxFactory.SeparatedList(arguments)));
+        return true;
+    }
+
+    public override IReadOnlyCollection<string> PrintTorchSharpHelpers()
+    {
+        return
+        [
+            CompilerRecurrentDirection.PrintTorchSharpHelper(),
+            PrintOnnxLstmHelper(),
+        ];
+    }
 
     public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
     {
@@ -178,5 +234,123 @@ internal sealed class LstmOperator : CompilerOperator<Onnxify.LSTM>
         if (attribute is null) return defaultValue;
         var value = attribute.GetValue();
         return value is T typed ? typed : defaultValue;
+    }
+
+    private static bool TryGetIntegerSetting(CompilerTorchSharpModuleDescriptor descriptor, string name, out int value)
+    {
+        var setting = descriptor.StateMembers.FirstOrDefault(member => string.Equals(member.Name, name, StringComparison.Ordinal));
+        if (setting?.Value is CompilerSignedIntegerLiteral integer)
+        {
+            value = checked((int)integer.Value);
+            return true;
+        }
+
+        value = 0;
+        return false;
+    }
+
+    private static bool TryGetBooleanSetting(CompilerTorchSharpModuleDescriptor descriptor, string name, out bool value)
+    {
+        var setting = descriptor.StateMembers.FirstOrDefault(member => string.Equals(member.Name, name, StringComparison.Ordinal));
+        if (setting?.Value is CompilerBooleanLiteral boolean)
+        {
+            value = boolean.Value;
+            return true;
+        }
+
+        value = false;
+        return false;
+    }
+
+    private static string PrintOnnxLstmHelper()
+    {
+        var builder = new CompilerCSharpCodeBuilder();
+        builder.Line("private static global::TorchSharp.torch.Tensor[] RunOnnxLstm(");
+        builder.Indent++;
+        builder.Line("global::TorchSharp.torch.Tensor input,");
+        builder.Line("global::TorchSharp.torch.Tensor weights,");
+        builder.Line("global::TorchSharp.torch.Tensor recurrentWeights,");
+        builder.Line("global::TorchSharp.torch.Tensor bias,");
+        builder.Line("long hiddenSize,");
+        builder.Line("string direction,");
+        builder.Line("long inputForget");
+        builder.Indent--;
+        builder.Line(")");
+        builder.Line("{");
+        builder.Indent++;
+        builder.Line("var directionCount = GetOnnxDirectionCount(direction);");
+        builder.Line("var sequenceLength = input.shape[0];");
+        builder.Line("var batchSize = input.shape[1];");
+        builder.Line("var outputsByDirection = new global::TorchSharp.torch.Tensor[directionCount][];");
+        builder.Line("var finalHidden = new global::TorchSharp.torch.Tensor[directionCount];");
+        builder.Line("var finalCell = new global::TorchSharp.torch.Tensor[directionCount];");
+        builder.Line("for (var directionIndex = 0; directionIndex < directionCount; directionIndex++)");
+        builder.Line("{");
+        builder.Indent++;
+        builder.Line("var reverse = IsOnnxDirectionReversed(direction, directionIndex);");
+        builder.Line("var inputWeights = weights.select(0, directionIndex);");
+        builder.Line("var recurrent = recurrentWeights.select(0, directionIndex);");
+        builder.Line("var directionBias = bias is null");
+        builder.Indent++;
+        builder.Line("? torch.zeros(");
+        builder.Indent++;
+        builder.Line("new long[] { directionCount, 8 * hiddenSize },");
+        builder.Line("dtype: input.dtype,");
+        builder.Line("device: input.device");
+        builder.Indent--;
+        builder.Line(").select(0, directionIndex)");
+        builder.Line(": bias.select(0, directionIndex);");
+        builder.Indent--;
+        builder.Line("var inputBias = directionBias.narrow(0, 0, 4 * hiddenSize);");
+        builder.Line("var recurrentBias = directionBias.narrow(0, 4 * hiddenSize, 4 * hiddenSize);");
+        builder.Line("var hidden = torch.zeros(new long[] { batchSize, hiddenSize }, dtype: input.dtype, device: input.device);");
+        builder.Line("var cell = torch.zeros(new long[] { batchSize, hiddenSize }, dtype: input.dtype, device: input.device);");
+        builder.Line("var sequenceOutputs = new global::TorchSharp.torch.Tensor[(int)sequenceLength];");
+        builder.Line("for (long step = 0; step < sequenceLength; step++)");
+        builder.Line("{");
+        builder.Indent++;
+        builder.Line("var timeIndex = reverse ? sequenceLength - step - 1 : step;");
+        builder.Line("var inputGates = torch.matmul(");
+        builder.Indent++;
+        builder.Line("input.select(0, timeIndex),");
+        builder.Line("inputWeights.transpose(0, 1)");
+        builder.Indent--;
+        builder.Line(");");
+        builder.Line("var recurrentGates = torch.matmul(");
+        builder.Indent++;
+        builder.Line("hidden,");
+        builder.Line("recurrent.transpose(0, 1)");
+        builder.Indent--;
+        builder.Line(");");
+        builder.Line("var gates = inputGates + inputBias + recurrentGates + recurrentBias;");
+        builder.Line("var inputGate = torch.sigmoid(gates.narrow(1, 0, hiddenSize));");
+        builder.Line("var outputGate = torch.sigmoid(gates.narrow(1, hiddenSize, hiddenSize));");
+        builder.Line("var forgetGate = torch.sigmoid(gates.narrow(1, 2 * hiddenSize, hiddenSize));");
+        builder.Line("var cellGate = torch.tanh(gates.narrow(1, 3 * hiddenSize, hiddenSize));");
+        builder.Line("if (inputForget != 0)");
+        builder.Line("{");
+        builder.Indent++;
+        builder.Line("inputGate = 1 - forgetGate;");
+        builder.Indent--;
+        builder.Line("}");
+        builder.Line("cell = forgetGate * cell + inputGate * cellGate;");
+        builder.Line("hidden = outputGate * torch.tanh(cell);");
+        builder.Line("sequenceOutputs[(int)timeIndex] = hidden;");
+        builder.Indent--;
+        builder.Line("}");
+        builder.Line("outputsByDirection[directionIndex] = sequenceOutputs;");
+        builder.Line("finalHidden[directionIndex] = hidden;");
+        builder.Line("finalCell[directionIndex] = cell;");
+        builder.Indent--;
+        builder.Line("}");
+        builder.Line("var directionSequences = outputsByDirection.Select(sequence => torch.stack(sequence, 0)).ToArray();");
+        builder.Line("var sequenceOutput = torch.stack(directionSequences, 1);");
+        builder.Line("var hiddenOutput = torch.stack(finalHidden, 0);");
+        builder.Line("var cellOutput = torch.stack(finalCell, 0);");
+        builder.Line("return new[] { sequenceOutput, hiddenOutput, cellOutput };");
+        builder.Indent--;
+        builder.Line("}");
+
+        return builder.ToString();
     }
 }

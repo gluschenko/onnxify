@@ -13,6 +13,91 @@ internal sealed class ReduceMeanOperator() : ReductionOperator<Onnxify.ReduceMea
 internal abstract class ReductionOperator<TNode>(string name, string torchName) : CompilerOperator<TNode>(CompilerOperatorIdentity.Onnx(name))
     where TNode : OnnxNode
 {
+    public override string? PrintTorchSharpHelper()
+    {
+        return """
+            private static global::TorchSharp.torch.Tensor ReduceMaxTensor(
+                global::TorchSharp.torch.Tensor input,
+                global::TorchSharp.torch.Tensor axes,
+                bool keepDims,
+                bool noopWithEmptyAxes
+            )
+            {
+                return ReduceMaxTensor(
+                    input: input,
+                    axes: axes.data<long>().ToArray(),
+                    keepDims: keepDims,
+                    noopWithEmptyAxes: noopWithEmptyAxes
+                );
+            }
+
+            private static global::TorchSharp.torch.Tensor ReduceMaxTensor(
+                global::TorchSharp.torch.Tensor input,
+                long[]? axes,
+                bool keepDims,
+                bool noopWithEmptyAxes
+            )
+            {
+                if (noopWithEmptyAxes && axes is { Length: 0 })
+                {
+                    return input;
+                }
+                var reducedAxes = axes is null || axes.Length == 0
+                    ? Enumerable.Range(0, input.shape.Length)
+                        .Select(static axis => (long)axis)
+                        .ToArray()
+                    : axes.Select(axis => axis < 0 ? axis + input.shape.Length : axis)
+                        .ToArray();
+                var result = input;
+                foreach (var axis in reducedAxes.OrderByDescending(static axis => axis))
+                {
+                    result = result.max(axis, keepdim: keepDims).values;
+                }
+                return result;
+            }
+
+            private static global::TorchSharp.torch.Tensor ReduceMeanTensor(
+                global::TorchSharp.torch.Tensor input,
+                global::TorchSharp.torch.Tensor axes,
+                bool keepDims,
+                bool noopWithEmptyAxes
+            )
+            {
+                return ReduceMeanTensor(
+                    input: input,
+                    axes: axes.data<long>().ToArray(),
+                    keepDims: keepDims,
+                    noopWithEmptyAxes: noopWithEmptyAxes
+                );
+            }
+
+            private static global::TorchSharp.torch.Tensor ReduceMeanTensor(
+                global::TorchSharp.torch.Tensor input,
+                long[]? axes,
+                bool keepDims,
+                bool noopWithEmptyAxes
+            )
+            {
+                if (noopWithEmptyAxes && axes is { Length: 0 })
+                {
+                    return input;
+                }
+                var reducedAxes = axes is null || axes.Length == 0
+                    ? Enumerable.Range(0, input.shape.Length)
+                        .Select(static axis => (long)axis)
+                        .ToArray()
+                    : axes.Select(axis => axis < 0 ? axis + input.shape.Length : axis)
+                        .ToArray();
+                var result = input;
+                foreach (var axis in reducedAxes.OrderByDescending(static axis => axis))
+                {
+                    result = result.mean(new long[] { axis }, keepdim: keepDims);
+                }
+                return result;
+            }
+            """;
+    }
+
     public override IReadOnlyCollection<CompilerTorchSharpForm> TorchSharpForms { get; } = [CompilerTorchSharpForm.Call(torchName)];
     public override int MinimumInputCount => 1;
     public override int MaximumInputCount => 2;

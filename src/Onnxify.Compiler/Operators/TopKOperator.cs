@@ -6,6 +6,30 @@ namespace Onnxify.Compiler.Operators;
 [CompilerTorchOperator("aten::topk")]
 internal sealed class TopKOperator() : CompilerOperator<Onnxify.TopK>(CompilerOperatorIdentity.Onnx("TopK"))
 {
+    public override string? PrintTorchSharpHelper()
+    {
+        return """
+            private static global::TorchSharp.torch.Tensor[] TopKTensor(
+                global::TorchSharp.torch.Tensor input,
+                global::TorchSharp.torch.Tensor k,
+                long axis,
+                bool largest,
+                bool sorted
+            )
+            {
+                var count = checked((int)k.data<long>().ToArray()[0]);
+                var results = input.topk(
+                    k: count,
+                    dim: checked((int)axis),
+                    largest: largest,
+                    sorted: sorted
+                );
+                var result = new global::TorchSharp.torch.Tensor[] { results.values, results.indexes };
+                return result;
+            }
+            """;
+    }
+
     public override IReadOnlyCollection<CompilerTorchSharpForm> TorchSharpForms { get; } = [CompilerTorchSharpForm.Call("torch.topk")];
     public override IReadOnlyList<string> AttributeNames { get; } = ["axis", "largest", "sorted"];
     public override int MinimumInputCount => 2;

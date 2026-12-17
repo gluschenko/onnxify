@@ -8,6 +8,10 @@ namespace Onnxify.Compiler.Operators;
 internal sealed class ConvOperator() : CompilerOperator<Onnxify.Conv>(CompilerOperatorIdentity.Onnx("Conv"))
 {
     public override CompilerOperationCapability Capability => CompilerOperationCapability.Bidirectional;
+    public override bool RejectsNamedTorchSharpArguments(string callName)
+    {
+        return callName == "torch.nn.functional.conv2d";
+    }
     public override int MinimumInputCount => 2;
     public override int MaximumInputCount => 3;
     protected override bool AllowsEmptyOptionalInputs => true;

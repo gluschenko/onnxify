@@ -1,3 +1,4 @@
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Onnxify.Compiler.Operators;
 
 namespace Onnxify.Compiler;
@@ -175,6 +176,29 @@ internal static class CompilerOperatorRegistry
         }
 
         compilerOperator = null;
+        return false;
+    }
+
+    public static bool TryRewriteTorchSharpModuleCall(
+        CompilerTorchSharpChildModuleDescriptor childModule,
+        string childName,
+        InvocationExpressionSyntax invocation,
+        out ExpressionSyntax? rewrittenExpression)
+    {
+        foreach (var compilerOperator in _operators)
+        {
+            if (compilerOperator.TryRewriteTorchSharpModuleCall(
+                    childModule: childModule,
+                    childName: childName,
+                    invocation: invocation,
+                    rewrittenExpression: out rewrittenExpression
+                ))
+            {
+                return true;
+            }
+        }
+
+        rewrittenExpression = null;
         return false;
     }
 

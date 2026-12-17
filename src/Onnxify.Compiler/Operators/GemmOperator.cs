@@ -1,3 +1,6 @@
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Onnxify;
 
 namespace Onnxify.Compiler.Operators;
@@ -6,6 +9,89 @@ namespace Onnxify.Compiler.Operators;
 [CompilerTorchOperator("aten::linear")]
 internal sealed class GemmOperator() : MatrixMultiplicationOperator<Onnxify.Gemm>("Gemm")
 {
+    public override IReadOnlyList<CompilerExpression>? NormalizeNamedTorchSharpArguments(
+        string callName,
+        InvocationExpressionSyntax invocation,
+        Func<ExpressionSyntax, CompilerExpression> scanExpression,
+        Func<SyntaxNode, string, CSharpCompilerDiagnosticException> unsupported)
+    {
+        if (!callName.EndsWith("addmm", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var arguments = invocation.ArgumentList.Arguments;
+        var isStaticAddmm = callName.StartsWith("torch.", StringComparison.Ordinal)
+            || callName.Contains(".torch.addmm", StringComparison.Ordinal);
+        var tensorArgumentCount = isStaticAddmm ? 3 : 2;
+        var positional = arguments.Where(static argument => argument.NameColon is null).ToArray();
+        var named = arguments
+            .Where(static argument => argument.NameColon is not null)
+            .ToDictionary(
+                argument => argument.NameColon?.Name.Identifier.ValueText
+                    ?? throw unsupported(argument, "Named Gemm arguments must have a name."),
+                argument => scanExpression(argument.Expression),
+                StringComparer.Ordinal);
+        if (positional.Length < tensorArgumentCount
+            || named.Keys.Any(static name => name is not ("beta" or "alpha")))
+        {
+            throw unsupported(
+                invocation,
+                "Named Gemm syntax supports positional tensor operands and only beta/alpha named arguments.");
+        }
+
+        var normalized = positional
+            .Take(tensorArgumentCount)
+            .Select(argument => scanExpression(argument.Expression))
+            .ToList();
+        var positionalAttributes = positional.Skip(tensorArgumentCount)
+            .Select(argument => scanExpression(argument.Expression))
+            .ToArray();
+        var beta = named.TryGetValue("beta", out var namedBeta)
+            ? namedBeta
+            : positionalAttributes.Length > 0 ? positionalAttributes[0] : FloatLiteral(1f);
+        var alpha = named.TryGetValue("alpha", out var namedAlpha)
+            ? namedAlpha
+            : positionalAttributes.Length > 1 ? positionalAttributes[1] : FloatLiteral(1f);
+        normalized.Add(beta);
+        normalized.Add(alpha);
+        return normalized;
+    }
+
+    public override bool TryRewriteTorchSharpModuleCall(
+        CompilerTorchSharpChildModuleDescriptor childModule,
+        string childName,
+        InvocationExpressionSyntax invocation,
+        out ExpressionSyntax? rewrittenExpression)
+    {
+        if (!childModule.TypeName.EndsWith(".Linear", StringComparison.Ordinal)
+            || invocation.ArgumentList.Arguments.Count < 1)
+        {
+            rewrittenExpression = null;
+            return false;
+        }
+
+        var product = SyntaxFactory.InvocationExpression(
+            SyntaxFactory.ParseExpression("torch.matmul"),
+            SyntaxFactory.ArgumentList(SyntaxFactory.SeparatedList(
+            [
+                invocation.ArgumentList.Arguments[0],
+                SyntaxFactory.Argument(SyntaxFactory.ParseExpression($"{childName}.__oxy_W")),
+            ])));
+        if (childModule.Module is not null
+            && childModule.Module.StateMembers.Any(state => string.Equals(state.Name, "bias", StringComparison.Ordinal)))
+        {
+            rewrittenExpression = SyntaxFactory.BinaryExpression(
+                SyntaxKind.AddExpression,
+                product,
+                SyntaxFactory.ParseExpression($"{childName}.bias"));
+            return true;
+        }
+
+        rewrittenExpression = product;
+        return true;
+    }
+
     protected override bool AllowsEmptyOptionalInputs => true;
     public override IReadOnlyCollection<CompilerTorchSharpForm> TorchSharpForms { get; } =
     [
@@ -20,6 +106,12 @@ internal sealed class GemmOperator() : MatrixMultiplicationOperator<Onnxify.Gemm
     protected override bool IsSupportedElementType(CompilerElementType elementType)
     {
         return elementType is CompilerElementType.Float32 or CompilerElementType.Float64;
+    }
+
+    private static CompilerExpression FloatLiteral(float value)
+    {
+        return new CompilerLiteralExpression(
+            new CompilerFloatingPointLiteral(CompilerElementType.Float32, value));
     }
 
     protected override string? ValidateTypedNode(

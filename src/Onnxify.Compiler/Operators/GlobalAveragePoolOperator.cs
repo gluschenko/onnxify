@@ -5,6 +5,10 @@ namespace Onnxify.Compiler.Operators;
 
 internal sealed class GlobalAveragePoolOperator() : CompilerOperator<Onnxify.GlobalAveragePool>(CompilerOperatorIdentity.Onnx("GlobalAveragePool"))
 {
+    public override bool RejectsNamedTorchSharpArguments(string callName)
+    {
+        return callName == "torch.nn.functional.adaptive_avg_pool2d";
+    }
     public override CompilerOperationCapability Capability => CompilerOperationCapability.Bidirectional;
     public override IReadOnlyCollection<CompilerTorchSharpForm> TorchSharpForms { get; } =
     [

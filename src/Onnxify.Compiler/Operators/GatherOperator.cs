@@ -1,3 +1,6 @@
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Onnxify;
 using Onnxify.Compiler.Operators.Helpers;
 
@@ -6,6 +9,40 @@ namespace Onnxify.Compiler.Operators;
 [CompilerTorchOperator("aten::embedding")]
 internal sealed class GatherOperator() : CompilerOperator<Onnxify.Gather>(CompilerOperatorIdentity.Onnx("Gather"))
 {
+    public override bool TryRewriteTorchSharpModuleCall(
+        CompilerTorchSharpChildModuleDescriptor childModule,
+        string childName,
+        InvocationExpressionSyntax invocation,
+        out ExpressionSyntax? rewrittenExpression)
+    {
+        if (!childModule.TypeName.EndsWith(".Embedding", StringComparison.Ordinal)
+            || invocation.ArgumentList.Arguments.Count < 1)
+        {
+            rewrittenExpression = null;
+            return false;
+        }
+
+        var weight = SyntaxFactory.MemberAccessExpression(
+            SyntaxKind.SimpleMemberAccessExpression,
+            SyntaxFactory.IdentifierName(childName),
+            SyntaxFactory.IdentifierName("weight"));
+        var indexSelect = SyntaxFactory.MemberAccessExpression(
+            SyntaxKind.SimpleMemberAccessExpression,
+            weight,
+            SyntaxFactory.IdentifierName("index_select"));
+        var arguments = SyntaxFactory.SeparatedList(
+        [
+            SyntaxFactory.Argument(SyntaxFactory.LiteralExpression(
+                SyntaxKind.NumericLiteralExpression,
+                SyntaxFactory.Literal(0))),
+            invocation.ArgumentList.Arguments[0],
+        ]);
+        rewrittenExpression = SyntaxFactory.InvocationExpression(
+            indexSelect,
+            SyntaxFactory.ArgumentList(arguments));
+        return true;
+    }
+
     public override IReadOnlyCollection<CompilerTorchSharpForm> TorchSharpForms { get; } =
     [CompilerTorchSharpForm.Call("Tensor.index_select")];
     public override IReadOnlyList<string> AttributeNames { get; } = ["axis"];

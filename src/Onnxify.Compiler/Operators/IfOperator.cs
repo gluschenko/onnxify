@@ -11,6 +11,7 @@ internal sealed class IfOperator() : CompilerOperator<Onnxify.If>(CompilerOperat
     public override int MaximumInputCount => 1;
     public override int MinimumOutputCount => 1;
     public override int MaximumOutputCount => int.MaxValue;
+    public override bool CanElideUnusedOutputs => false;
     public override IReadOnlyList<string> AttributeNames { get; } = ["then_branch", "else_branch"];
 
     protected override string PrintTorchSharp(Onnxify.If node, CompilerSourceSpan? span)

@@ -23,6 +23,17 @@ internal sealed class WhereOperator() : BroadcastOperator<Onnxify.Where>(Compile
     public override bool SupportsMultidirectionalBroadcast => true;
     public override IReadOnlyList<CompilerElementType?> InputElementTypes { get; } = [CompilerElementType.Boolean, null, null];
 
+    public override IReadOnlyList<CompilerElementType?> GetTorchSharpInputElementTypes(CompilerInvocationExpression invocation)
+    {
+        if (CompilerOperatorRegistry.TryGetTorchSharpCall(invocation.Target, out _, out var receiver)
+            && CompilerOperatorRegistry.GetTorchSharpCallName(invocation.Target, receiver) == "Tensor.masked_fill")
+        {
+            return [null, CompilerElementType.Boolean, null];
+        }
+
+        return InputElementTypes;
+    }
+
     public override string? ValidateOnnxNode(OnnxNode node, IReadOnlyDictionary<string, CompilerType> knownTypes)
     {
         var broadcastError = base.ValidateOnnxNode(node, knownTypes);

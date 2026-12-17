@@ -14,6 +14,7 @@ internal sealed class LoopOperator() : CompilerOperator<Onnxify.Loop>(CompilerOp
     public override int MaximumInputCount => int.MaxValue;
     public override int MinimumOutputCount => 0;
     public override int MaximumOutputCount => int.MaxValue;
+    public override bool CanElideUnusedOutputs => false;
     public override IReadOnlyList<string> AttributeNames { get; } = ["body"];
     protected override bool AllowsEmptyOptionalInputs => true;
 

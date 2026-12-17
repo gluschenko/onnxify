@@ -22,6 +22,10 @@ internal sealed class ClipOperator() : CompilerOperator<Onnxify.Clip>(CompilerOp
     ];
 
     public override CompilerOperationCapability Capability => CompilerOperationCapability.Bidirectional;
+    public override bool RejectsNamedTorchSharpArguments(string callName)
+    {
+        return callName is "torch.clamp" or "Tensor.clamp";
+    }
     public override int MinimumInputCount => 1;
     public override int MaximumInputCount => 3;
     protected override bool AllowsEmptyOptionalInputs => true;

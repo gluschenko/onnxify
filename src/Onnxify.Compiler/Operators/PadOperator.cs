@@ -7,6 +7,45 @@ namespace Onnxify.Compiler.Operators;
 [CompilerTorchOperator("aten::constant_pad_nd")]
 internal sealed class PadOperator() : CompilerOperator<Onnxify.Pad>(CompilerOperatorIdentity.Onnx("Pad"))
 {
+    public override string? PrintTorchSharpHelper()
+    {
+        return """
+            private static global::TorchSharp.torch.Tensor PadTensor(
+                global::TorchSharp.torch.Tensor input,
+                global::TorchSharp.torch.Tensor pads,
+                global::TorchSharp.torch.Tensor? constantValue,
+                string mode
+            )
+            {
+                var rawPads = pads.data<long>().ToArray();
+                var rank = rawPads.Length / 2;
+                var torchPads = new global::System.Collections.Generic.List<long>(rawPads.Length);
+                for (var axis = rank - 1; axis >= 0; axis--)
+                {
+                    torchPads.Add(rawPads[axis]);
+                    torchPads.Add(rawPads[axis + rank]);
+                }
+                var paddingMode = mode switch
+                {
+                    "constant" => global::TorchSharp.PaddingModes.Constant,
+                    "reflect" => global::TorchSharp.PaddingModes.Reflect,
+                    "edge" or "replicate" => global::TorchSharp.PaddingModes.Replicate,
+                    "circular" => global::TorchSharp.PaddingModes.Circular,
+                    _ => throw new NotSupportedException($"Unsupported Pad mode '{mode}'."),
+                };
+                var value = constantValue is null
+                    ? 0.0
+                    : Convert.ToDouble(constantValue.cpu().item<double>());
+                return torch.nn.functional.pad(
+                    input: input,
+                    pad: torchPads.ToArray(),
+                    mode: paddingMode,
+                    value: value
+                );
+            }
+            """;
+    }
+
     public override IReadOnlyCollection<CompilerTorchSharpForm> TorchSharpForms { get; } = [CompilerTorchSharpForm.Call("torch.nn.functional.pad")];
     public override int MinimumInputCount => 2;
     public override int MaximumInputCount => 4;

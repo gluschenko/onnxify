@@ -1,5 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Onnxify;
 using Onnxify.Compiler;
 
@@ -25,6 +27,7 @@ internal abstract class CompilerOperator
     public virtual int InputCount => MinimumInputCount;
     public virtual int MinimumOutputCount => 1;
     public virtual int MaximumOutputCount => 1;
+    public virtual bool CanElideUnusedOutputs => true;
     public virtual string? BinaryOperator => TorchSharpForms.FirstOrDefault(static form => form.Kind == CompilerTorchSharpFormKind.Binary)?.Name;
     public virtual string? UnaryOperator => TorchSharpForms.FirstOrDefault(static form => form.Kind == CompilerTorchSharpFormKind.Unary)?.Name;
     public virtual string? TorchSharpMethod => null;
@@ -32,10 +35,39 @@ internal abstract class CompilerOperator
     public virtual IReadOnlyList<float> FixedTorchSharpArguments => Array.Empty<float>();
     public virtual bool SupportsMultidirectionalBroadcast => false;
     public virtual IReadOnlyList<CompilerElementType?> InputElementTypes => Array.Empty<CompilerElementType?>();
+    public virtual IReadOnlyList<CompilerElementType?> GetTorchSharpInputElementTypes(CompilerInvocationExpression invocation)
+    {
+        return InputElementTypes;
+    }
+
+    public virtual bool RejectsNamedTorchSharpArguments(string callName)
+    {
+        return false;
+    }
+
+    public virtual IReadOnlyList<CompilerExpression>? NormalizeNamedTorchSharpArguments(
+        string callName,
+        InvocationExpressionSyntax invocation,
+        Func<ExpressionSyntax, CompilerExpression> scanExpression,
+        Func<SyntaxNode, string, CSharpCompilerDiagnosticException> unsupported)
+    {
+        return null;
+    }
+
     public virtual CompilerElementType? OutputElementType => null;
     public virtual CompilerElementType? GetTorchSharpOutputElementType(CompilerInvocationExpression invocation)
     {
         return OutputElementType;
+    }
+
+    public virtual bool TryRewriteTorchSharpModuleCall(
+        CompilerTorchSharpChildModuleDescriptor childModule,
+        string childName,
+        InvocationExpressionSyntax invocation,
+        out ExpressionSyntax? rewrittenExpression)
+    {
+        rewrittenExpression = null;
+        return false;
     }
 
     protected virtual bool AllowsEmptyOptionalInputs => false;
@@ -92,6 +124,17 @@ internal abstract class CompilerOperator
     public virtual string? PrintTorchSharpHelper()
     {
         return null;
+    }
+
+    public virtual IReadOnlyCollection<string> PrintTorchSharpHelpers()
+    {
+        var helper = PrintTorchSharpHelper();
+        if (helper is null || helper.Length == 0)
+        {
+            return Array.Empty<string>();
+        }
+
+        return [helper];
     }
 
     internal virtual CompilerOnnxStep PrepareOperationForTorchSharp(CompilerOnnxStep operation) => operation;

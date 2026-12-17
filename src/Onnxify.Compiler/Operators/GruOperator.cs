@@ -25,6 +25,16 @@ internal sealed class GruOperator() : CompilerOperator<Onnxify.GRU>(CompilerOper
     public override IReadOnlyList<string> AttributeNames => _attributes;
     protected override bool AllowsEmptyOptionalInputs => true;
     protected override bool AllowsEmptyOptionalOutputs => true;
+
+    public override IReadOnlyCollection<string> PrintTorchSharpHelpers()
+    {
+        return
+        [
+            CompilerRecurrentDirection.PrintTorchSharpHelper(),
+            PrintOnnxGruHelper(),
+        ];
+    }
+
     protected override string PrintTorchSharp(Onnxify.GRU node, CompilerSourceSpan? span)
     {
         if ((node.Layout ?? 0) != 0
@@ -107,5 +117,117 @@ internal sealed class GruOperator() : CompilerOperator<Onnxify.GRU>(CompilerOper
                 : expression;
 
         return result;
+    }
+
+    private static string PrintOnnxGruHelper()
+    {
+        var builder = new CompilerCSharpCodeBuilder();
+        builder.Line("private static global::TorchSharp.torch.Tensor[] RunOnnxGru(");
+        builder.Indent++;
+        builder.Line("global::TorchSharp.torch.Tensor input,");
+        builder.Line("global::TorchSharp.torch.Tensor weights,");
+        builder.Line("global::TorchSharp.torch.Tensor recurrentWeights,");
+        builder.Line("global::TorchSharp.torch.Tensor? bias,");
+        builder.Line("global::TorchSharp.torch.Tensor? sequenceLengths,");
+        builder.Line("global::TorchSharp.torch.Tensor? initialHidden,");
+        builder.Line("long hiddenSize,");
+        builder.Line("string direction,");
+        builder.Line("long linearBeforeReset");
+        builder.Indent--;
+        builder.Line(")");
+        builder.Line("{");
+        builder.Indent++;
+        builder.Line("var directionCount = GetOnnxDirectionCount(direction);");
+        builder.Line("var sequenceLength = input.shape[0];");
+        builder.Line("var batchSize = input.shape[1];");
+        builder.Line("var outputsByDirection = new global::TorchSharp.torch.Tensor[directionCount][];");
+        builder.Line("var finalHidden = new global::TorchSharp.torch.Tensor[directionCount];");
+        builder.Line("for (var directionIndex = 0; directionIndex < directionCount; directionIndex++)");
+        builder.Line("{");
+        builder.Indent++;
+        builder.Line("var reverse = IsOnnxDirectionReversed(direction, directionIndex);");
+        builder.Line("var inputWeights = weights.select(0, directionIndex);");
+        builder.Line("var recurrent = recurrentWeights.select(0, directionIndex);");
+        builder.Line("var directionBias = bias is null");
+        builder.Indent++;
+        builder.Line("? torch.zeros(");
+        builder.Indent++;
+        builder.Line("new long[] { directionCount, 6 * hiddenSize },");
+        builder.Line("dtype: input.dtype,");
+        builder.Line("device: input.device");
+        builder.Indent--;
+        builder.Line(").select(0, directionIndex)");
+        builder.Line(": bias.select(0, directionIndex);");
+        builder.Indent--;
+        builder.Line("var inputBias = directionBias.narrow(0, 0, 3 * hiddenSize);");
+        builder.Line("var recurrentBias = directionBias.narrow(0, 3 * hiddenSize, 3 * hiddenSize);");
+        builder.Line("var hidden = initialHidden is null");
+        builder.Indent++;
+        builder.Line("? torch.zeros(");
+        builder.Indent++;
+        builder.Line("new long[] { directionCount, batchSize, hiddenSize },");
+        builder.Line("dtype: input.dtype,");
+        builder.Line("device: input.device");
+        builder.Indent--;
+        builder.Line(").select(0, directionIndex)");
+        builder.Line(": initialHidden.select(0, directionIndex);");
+        builder.Indent--;
+        builder.Line("var sequenceOutputs = new global::TorchSharp.torch.Tensor[(int)sequenceLength];");
+        builder.Line("for (long step = 0; step < sequenceLength; step++)");
+        builder.Line("{");
+        builder.Indent++;
+        builder.Line("var timeIndex = reverse ? sequenceLength - step - 1 : step;");
+        builder.Line("var currentInput = input.select(0, timeIndex);");
+        builder.Line("var inputGates = torch.matmul(currentInput, inputWeights.transpose(0, 1)) + inputBias;");
+        builder.Line("var recurrentGates = torch.matmul(hidden, recurrent.transpose(0, 1)) + recurrentBias;");
+        builder.Line("var updateGate = torch.sigmoid(inputGates.narrow(1, 0, hiddenSize) + recurrentGates.narrow(1, 0, hiddenSize));");
+        builder.Line("var resetGate = torch.sigmoid(inputGates.narrow(1, hiddenSize, hiddenSize) + recurrentGates.narrow(1, hiddenSize, hiddenSize));");
+        builder.Line("var candidateInput = inputGates.narrow(1, 2 * hiddenSize, hiddenSize);");
+        builder.Line("var candidateRecurrent = recurrentGates.narrow(1, 2 * hiddenSize, hiddenSize);");
+        builder.Line("var candidate = linearBeforeReset != 0");
+        builder.Indent++;
+        builder.Line("? torch.tanh(candidateInput + resetGate * candidateRecurrent)");
+        builder.Line(": torch.tanh(");
+        builder.Indent++;
+        builder.Line("candidateInput");
+        builder.Line("+ torch.matmul(");
+        builder.Indent++;
+        builder.Line("resetGate * hidden,");
+        builder.Line("recurrent.narrow(0, 2 * hiddenSize, hiddenSize).transpose(0, 1)");
+        builder.Indent--;
+        builder.Line(")");
+        builder.Line("+ recurrentBias.narrow(0, 2 * hiddenSize, hiddenSize)");
+        builder.Indent--;
+        builder.Line(");");
+        builder.Indent--;
+        builder.Line("var nextHidden = (1 - updateGate) * candidate + updateGate * hidden;");
+        builder.Line("if (sequenceLengths is null)");
+        builder.Line("{");
+        builder.Indent++;
+        builder.Line("hidden = nextHidden;");
+        builder.Indent--;
+        builder.Line("}");
+        builder.Line("else");
+        builder.Line("{");
+        builder.Indent++;
+        builder.Line("var active = sequenceLengths > timeIndex;");
+        builder.Line("hidden = torch.where(active.unsqueeze(1), nextHidden, hidden);");
+        builder.Indent--;
+        builder.Line("}");
+        builder.Line("sequenceOutputs[(int)timeIndex] = hidden;");
+        builder.Indent--;
+        builder.Line("}");
+        builder.Line("outputsByDirection[directionIndex] = sequenceOutputs;");
+        builder.Line("finalHidden[directionIndex] = hidden;");
+        builder.Indent--;
+        builder.Line("}");
+        builder.Line("var directionSequences = outputsByDirection.Select(sequence => torch.stack(sequence, 0)).ToArray();");
+        builder.Line("var sequenceOutput = torch.stack(directionSequences, 1);");
+        builder.Line("var hiddenOutput = torch.stack(finalHidden, 0);");
+        builder.Line("return new[] { sequenceOutput, hiddenOutput };");
+        builder.Indent--;
+        builder.Line("}");
+
+        return builder.ToString();
     }
 }
