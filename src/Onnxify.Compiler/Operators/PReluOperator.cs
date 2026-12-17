@@ -5,6 +5,11 @@ namespace Onnxify.Compiler.Operators;
 [CompilerTorchOperator("aten::prelu")]
 internal sealed class PReluOperator() : ActivationOperator<Onnxify.PRelu>("PRelu", "torch.nn.functional.prelu", inputCount: 2, supportedInputTypes: PointwiseSupportedElementTypes.Float32ActivationCpu)
 {
+    public override string? PrintTorchSharpHelper()
+    {
+        return "private static global::TorchSharp.torch.Tensor PReluTensor(global::TorchSharp.torch.Tensor input, global::TorchSharp.torch.Tensor slope) => torch.where(torch.ge(input, 0), input, input * slope);";
+    }
+
     protected override string PrintTorchSharp(Onnxify.PRelu node, CompilerSourceSpan? span)
     {
         return $"PReluTensor({Input(node)}, {CompilerCSharpNaming.Identifier(node.Inputs[1].Name)})";

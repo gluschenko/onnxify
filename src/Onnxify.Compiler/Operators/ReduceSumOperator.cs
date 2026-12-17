@@ -5,6 +5,22 @@ namespace Onnxify.Compiler.Operators;
 
 internal sealed class ReduceSumOperator : CompilerOperator
 {
+    public override string? PrintTorchSharpHelper()
+    {
+        return """
+            private static global::TorchSharp.torch.Tensor ReduceSum(global::TorchSharp.torch.Tensor input, long[] axes, bool keepDims, bool noopWithEmptyAxes)
+            {
+                if (axes.Length == 0)
+                {
+                    if (noopWithEmptyAxes) return input;
+                    return keepDims ? torch.sum(input, dim: Enumerable.Range(0, input.shape.Length).Select(static axis => (long)axis).ToArray(), keepdim: true) : torch.sum(input);
+                }
+
+                return torch.sum(input, dim: axes, keepdim: keepDims);
+            }
+            """;
+    }
+
     private static readonly string[] _attributes = ["axes", "keepdims", "noop_with_empty_axes"];
 
     public ReduceSumOperator() : base(CompilerOperatorIdentity.Onnx("ReduceSum")) { }

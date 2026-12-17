@@ -9,6 +9,25 @@ namespace Onnxify.Compiler.Operators;
 [CompilerTorchOperator("aten::unflatten.int")]
 internal sealed class ReshapeOperator() : CompilerOperator<Onnxify.Reshape>(CompilerOperatorIdentity.Onnx("Reshape"))
 {
+    public override string? PrintTorchSharpHelper()
+    {
+        return """
+            private static global::TorchSharp.torch.Tensor ReshapeWithRuntimeShape(global::TorchSharp.torch.Tensor input, global::TorchSharp.torch.Tensor shapeTensor, long allowzero)
+            {
+                var shape = shapeTensor.data<long>().ToArray();
+                if (allowzero == 0)
+                {
+                    for (var index = 0; index < shape.Length; index++)
+                    {
+                        if (shape[index] == 0) shape[index] = input.shape[index];
+                    }
+                }
+
+                return input.reshape(shape);
+            }
+            """;
+    }
+
     public override IReadOnlyCollection<CompilerTorchSharpForm> TorchSharpForms { get; } =
     [
         CompilerTorchSharpForm.Call("torch.reshape"),

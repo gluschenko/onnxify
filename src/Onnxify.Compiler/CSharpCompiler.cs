@@ -2832,107 +2832,7 @@ internal sealed class CSharpSourcePrinter
             var childName = child.Key.Substring("child:".Length);
             Line($"private {TORCH_MODULE_TYPE}<{TORCH_TENSOR_TYPE}, {TORCH_TENSOR_TYPE}> {childName} = default;");
         }
-
-        if (_tree.Operations.OfType<CompilerOnnxStep>().Any(operation =>
-            operation.Node is { Domain.Length: 0, OpType: "Reshape" }))
-        {
-            Line();
-            Line($"private static {TORCH_TENSOR_TYPE} ReshapeWithRuntimeShape({TORCH_TENSOR_TYPE} input, {TORCH_TENSOR_TYPE} shapeTensor, long allowzero)");
-            Line("{");
-            _indent++;
-            Line("var shape = shapeTensor.data<long>().ToArray();");
-            Line("if (allowzero == 0)");
-            Line("{");
-            _indent++;
-            Line("for (var index = 0; index < shape.Length; index++)");
-            Line("{");
-            _indent++;
-            Line("if (shape[index] == 0) shape[index] = input.shape[index];");
-            _indent--;
-            Line("}");
-            _indent--;
-            Line("}");
-            Line("return input.reshape(shape);");
-            _indent--;
-            Line("}");
-        }
-
-        if (_tree.Operations.OfType<CompilerOnnxStep>().Any(operation => operation.Node is Onnxify.Gather))
-        {
-            Line();
-            Line($"private static {TORCH_TENSOR_TYPE} Gather({TORCH_TENSOR_TYPE} data, {TORCH_TENSOR_TYPE} indices, long axis)");
-            Line("{");
-            _indent++;
-            Line("var rank = data.shape.Length;");
-            Line("if (axis < 0) axis += rank;");
-            Line("if (axis < 0 || axis >= rank) throw new ArgumentOutOfRangeException(nameof(axis));");
-            Line("var flatIndices = indices.reshape(-1L);");
-            Line("var selected = data.index_select(axis, flatIndices);");
-            Line("var outputShape = new long[data.shape.Length - 1 + indices.shape.Length];");
-            Line("Array.Copy(data.shape, 0, outputShape, 0, (int)axis);");
-            Line("Array.Copy(indices.shape, 0, outputShape, (int)axis, indices.shape.Length);");
-            Line("Array.Copy(data.shape, (int)axis + 1, outputShape, (int)axis + indices.shape.Length, data.shape.Length - (int)axis - 1);");
-            Line("return selected.reshape(outputShape);");
-            _indent--;
-            Line("}");
-        }
-
-        if (_tree.Operations.OfType<CompilerOnnxStep>().Any(operation => operation.Node is Onnxify.Expand))
-        {
-            Line();
-            Line($"private static {TORCH_TENSOR_TYPE} ExpandWithRuntimeShape({TORCH_TENSOR_TYPE} input, long[] targetShape)");
-            Line("{");
-            _indent++;
-            Line("var shape = (long[])targetShape.Clone();");
-            Line("var offset = shape.Length - input.shape.Length;");
-            Line("for (var index = 0; index < shape.Length; index++)");
-            Line("{");
-            _indent++;
-            Line("var inputIndex = index - offset;");
-            Line("if (shape[index] == 0 && inputIndex >= 0 && input.shape[inputIndex] == 1) shape[index] = 1;");
-            _indent--;
-            Line("}");
-            Line("return input.expand(shape);");
-            _indent--;
-            Line("}");
-        }
-
-        if (_tree.Operations.OfType<CompilerOnnxStep>().Any(operation =>
-            operation.Node is { Domain.Length: 0, OpType: "Shape" }))
-        {
-            Line();
-            Line($"private static {TORCH_TENSOR_TYPE} ShapeWithRange({TORCH_TENSOR_TYPE} input, long start, long? end)");
-            Line("{");
-            _indent++;
-            Line("var dimensions = input.shape;");
-            Line("var first = start < 0 ? dimensions.Length + (int)start : (int)start;");
-            Line("var last = end is null ? dimensions.Length : end.Value < 0 ? dimensions.Length + (int)end.Value : (int)end.Value;");
-            Line("first = Math.Min(Math.Max(first, 0), dimensions.Length);");
-            Line("last = Math.Min(Math.Max(last, first), dimensions.Length);");
-            Line("var result = new long[(int)(last - first)];");
-            Line("Array.Copy(dimensions, first, result, 0, result.Length);");
-            Line("return torch.tensor(result, dtype: torch.ScalarType.Int64);");
-            _indent--;
-            Line("}");
-        }
-
-        if (_tree.Operations.OfType<CompilerOnnxStep>().Any(operation => operation.Node.OpType == "ReduceSum"))
-        {
-            Line();
-            Line($"private static {TORCH_TENSOR_TYPE} ReduceSum({TORCH_TENSOR_TYPE} input, long[] axes, bool keepDims, bool noopWithEmptyAxes)");
-            Line("{");
-            _indent++;
-            Line("if (axes.Length == 0)");
-            Line("{");
-            _indent++;
-            Line("if (noopWithEmptyAxes) return input;");
-            Line("return keepDims ? torch.sum(input, dim: Enumerable.Range(0, input.shape.Length).Select(static axis => (long)axis).ToArray(), keepdim: true) : torch.sum(input);");
-            _indent--;
-            Line("}");
-            Line("return torch.sum(input, dim: axes, keepdim: keepDims);");
-            _indent--;
-            Line("}");
-        }
+        PrintOperatorHelpers();
 
         if (_tree.Operations.OfType<CompilerOnnxStep>().Any(operation => operation.Node.OpType is "LSTM" or "GRU"))
         {
@@ -2955,6 +2855,35 @@ internal sealed class CSharpSourcePrinter
         {
             Line();
             PrintBlock(block);
+        }
+    }
+
+    private void PrintOperatorHelpers()
+    {
+        var printedOperators = new HashSet<CompilerOperator>();
+        foreach (var operation in _tree.Operations.OfType<CompilerOnnxStep>())
+        {
+            if (!CompilerOperatorRegistry.TryGetOnnx(operation.Node, out var compilerOperator)
+                || compilerOperator is null
+                || !printedOperators.Add(compilerOperator))
+            {
+                continue;
+            }
+
+            var helper = compilerOperator.PrintTorchSharpHelper();
+            if (helper is null || helper.Length == 0)
+            {
+                continue;
+            }
+
+            Line();
+            foreach (var helperLine in helper.Split(
+                new[] { Environment.NewLine },
+                StringSplitOptions.None
+            ))
+            {
+                Line(helperLine);
+            }
         }
     }
 
@@ -3239,11 +3168,6 @@ internal sealed class CSharpSourcePrinter
             PrintScatterNdTensorHelper();
         }
 
-        if (operationNames.Contains("PRelu"))
-        {
-            Line();
-            Line($"private static {TORCH_TENSOR_TYPE} PReluTensor({TORCH_TENSOR_TYPE} input, {TORCH_TENSOR_TYPE} slope) => torch.where(torch.ge(input, 0), input, input * slope);");
-        }
     }
 
     private void PrintReductionTensorHelper(string name, string reductionMethod, string resultSelector)

@@ -17,6 +17,25 @@ internal sealed class GatherOperator() : CompilerOperator<Onnxify.Gather>(Compil
         return $"Gather({CompilerCSharpNaming.Identifier(node.Data.Name)}, {CompilerCSharpNaming.Identifier(node.Indices.Name)}, {node.Axis ?? 0}L)";
     }
 
+    public override string? PrintTorchSharpHelper()
+    {
+        return """
+            private static global::TorchSharp.torch.Tensor Gather(global::TorchSharp.torch.Tensor data, global::TorchSharp.torch.Tensor indices, long axis)
+            {
+                var rank = data.shape.Length;
+                if (axis < 0) axis += rank;
+                if (axis < 0 || axis >= rank) throw new ArgumentOutOfRangeException(nameof(axis));
+                var flatIndices = indices.reshape(-1L);
+                var selected = data.index_select(axis, flatIndices);
+                var outputShape = new long[data.shape.Length - 1 + indices.shape.Length];
+                Array.Copy(data.shape, 0, outputShape, 0, (int)axis);
+                Array.Copy(indices.shape, 0, outputShape, (int)axis, indices.shape.Length);
+                Array.Copy(data.shape, (int)axis + 1, outputShape, (int)axis + indices.shape.Length, data.shape.Length - (int)axis - 1);
+                return selected.reshape(outputShape);
+            }
+            """;
+    }
+
     public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
     {
         if (context.CallName != "Tensor.index_select" || context.Receiver is null || context.Invocation is not { Arguments.Count: 2 } invocation)

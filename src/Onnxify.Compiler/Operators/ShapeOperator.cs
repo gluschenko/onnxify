@@ -3,6 +3,23 @@ namespace Onnxify.Compiler.Operators;
 [CompilerTorchOperator("aten::sym_size.int")]
 internal sealed class ShapeOperator() : CompilerOperator<Onnxify.Shape>(CompilerOperatorIdentity.Onnx("Shape"))
 {
+    public override string? PrintTorchSharpHelper()
+    {
+        return """
+            private static global::TorchSharp.torch.Tensor ShapeWithRange(global::TorchSharp.torch.Tensor input, long start, long? end)
+            {
+                var dimensions = input.shape;
+                var first = start < 0 ? dimensions.Length + (int)start : (int)start;
+                var last = end is null ? dimensions.Length : end.Value < 0 ? dimensions.Length + (int)end.Value : (int)end.Value;
+                first = Math.Min(Math.Max(first, 0), dimensions.Length);
+                last = Math.Min(Math.Max(last, first), dimensions.Length);
+                var result = new long[(int)(last - first)];
+                Array.Copy(dimensions, first, result, 0, result.Length);
+                return torch.tensor(result, dtype: torch.ScalarType.Int64);
+            }
+            """;
+    }
+
     public override IReadOnlyCollection<CompilerTorchSharpForm> TorchSharpForms { get; } =
     [
         CompilerTorchSharpForm.Call("Tensor.shape"),

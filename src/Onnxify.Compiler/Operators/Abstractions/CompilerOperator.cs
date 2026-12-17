@@ -89,6 +89,11 @@ internal abstract class CompilerOperator
         return PrintTorchSharp(operation);
     }
 
+    public virtual string? PrintTorchSharpHelper()
+    {
+        return null;
+    }
+
     internal virtual CompilerOnnxStep PrepareOperationForTorchSharp(CompilerOnnxStep operation) => operation;
 
     public virtual void PrintOnnx(OnnxGraph graph, CompilerOnnxStep operation)

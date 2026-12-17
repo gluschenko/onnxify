@@ -21,6 +21,24 @@ internal sealed class ExpandOperator() : CompilerOperator<Onnxify.Expand>(Compil
         throw Unsupported(span, "Expand requires a static shape initializer.");
     }
 
+    public override string? PrintTorchSharpHelper()
+    {
+        return """
+            private static global::TorchSharp.torch.Tensor ExpandWithRuntimeShape(global::TorchSharp.torch.Tensor input, long[] targetShape)
+            {
+                var shape = (long[])targetShape.Clone();
+                var offset = shape.Length - input.shape.Length;
+                for (var index = 0; index < shape.Length; index++)
+                {
+                    var inputIndex = index - offset;
+                    if (shape[index] == 0 && inputIndex >= 0 && input.shape[inputIndex] == 1) shape[index] = 1;
+                }
+
+                return input.expand(shape);
+            }
+            """;
+    }
+
     public override string PrintTorchSharp(CompilerOnnxStep operation, CompilerTorchSharpPrintContext context)
     {
         if (operation.Node is not Onnxify.Expand expand
