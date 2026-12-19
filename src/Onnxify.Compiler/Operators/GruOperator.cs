@@ -1,4 +1,4 @@
-using Onnxify;
+﻿using Onnxify;
 using Onnxify.Compiler.Helpers;
 using Onnxify.Compiler.Operators.Helpers;
 
@@ -67,7 +67,10 @@ internal sealed class GruOperator() : CompilerOperator<Onnxify.GRU>(CompilerOper
         return result;
     }
 
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         if (context.CallName != "torch.nn.functional.gru" || context.Invocation is not { Arguments.Count: >= 3 and <= 9 } call)
         {
@@ -108,11 +111,15 @@ internal sealed class GruOperator() : CompilerOperator<Onnxify.GRU>(CompilerOper
         );
         return true;
     }
-    public override string PrintTorchSharp(CompilerOnnxStep operation, CompilerTorchSharpPrintContext context)
+    protected override string PrintTorchSharp(
+        Onnxify.GRU node,
+        CompilerOnnxStep operation,
+        CompilerTorchSharpPrintContext context
+    )
     {
-        var expression = PrintTorchSharp(operation);
-        var result = operation.Outputs.Count > 1
-            && operation.Outputs.Skip(1).All(output => !context.IsValueUsed(output.Name))
+        var expression = PrintTorchSharp(node, operation.Span);
+        var result = node.Outputs.Count > 1
+            && node.Outputs.Skip(1).All(output => !context.IsValueUsed(output.Name))
                 ? expression + "[0]"
                 : expression;
 

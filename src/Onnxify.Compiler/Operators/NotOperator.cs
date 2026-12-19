@@ -1,4 +1,4 @@
-using Onnxify;
+﻿using Onnxify;
 
 namespace Onnxify.Compiler.Operators;
 
@@ -23,7 +23,10 @@ internal sealed class NotOperator() : UnaryOperator<Onnxify.Not>("Not", "logical
         return inputTypeError ?? ValidateOutputElementType(node, knownTypes, CompilerElementType.Boolean);
     }
 
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         var operand = expression switch
         {

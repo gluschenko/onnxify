@@ -1,4 +1,4 @@
-using Microsoft.CodeAnalysis;
+﻿using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Onnxify;
@@ -213,7 +213,10 @@ internal sealed class GemmOperator() : MatrixMultiplicationOperator<Onnxify.Gemm
         return product;
     }
 
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         if (expression is not CompilerInvocationExpression invocation)
         {

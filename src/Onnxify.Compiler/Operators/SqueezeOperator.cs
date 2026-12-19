@@ -1,4 +1,4 @@
-using Onnxify;
+﻿using Onnxify;
 
 namespace Onnxify.Compiler.Operators;
 
@@ -44,49 +44,86 @@ internal sealed class SqueezeOperator() : CompilerOperator<Onnxify.Squeeze>(Comp
         throw Unsupported(span, "Squeeze requires its static axes initializer.");
     }
 
-    public override string PrintTorchSharp(CompilerOnnxStep operation, CompilerTorchSharpPrintContext context)
+    protected override string PrintTorchSharp(
+        Onnxify.Squeeze node,
+        CompilerOnnxStep operation,
+        CompilerTorchSharpPrintContext context
+    )
     {
-        if (operation.Node.GetType() == typeof(OnnxNode)
-            && operation.Node.Inputs.Count == 1
-            && operation.Node.Attributes.FirstOrDefault(static attribute => attribute.Name == "axes")?.GetValue() is long[] legacyAxes)
+        if (IsLegacyAttributeForm(operation.Node))
         {
-            var inputName = operation.Node.Inputs[0].Name;
-            var input = CompilerCSharpNaming.Identifier(inputName);
-            var inputRank = context.TryGetValueType(inputName, out var inputType)
-                && inputType is CompilerTensorType { Dimensions: { } dimensions }
-                    ? dimensions.Count
-                    : (int?)null;
-            if (inputRank is null && legacyAxes.Any(static axis => axis < 0))
-            {
-                throw Unsupported(operation.Span, "Legacy Squeeze with negative axes requires a statically known input rank.");
-            }
-
-            var normalizedAxes = legacyAxes
-                .Select(axis => axis < 0 ? axis + inputRank!.Value : axis)
-                .ToArray();
-            if (normalizedAxes.Any(axis => axis < 0 || (inputRank is { } rank && axis >= rank))
-                || normalizedAxes.Distinct().Count() != normalizedAxes.Length)
-            {
-                throw Unsupported(operation.Span, "Legacy Squeeze axes must be unique and within the input rank.");
-            }
-
-            return normalizedAxes
-                .OrderByDescending(static axis => axis)
-                .Aggregate(input, static (current, axis) => $"{current}.squeeze({axis})");
+            return PrintLegacySqueeze(operation, context);
         }
 
-        if (!TryGetTypedNode(operation.Node, out var squeeze)
-            || squeeze.Axes is null
-            || !context.TryGetTensorInitializer(squeeze.Axes.Name, out var axes)
-            || axes is null
-            || axes.ElementType != CompilerElementType.Int64
-            || axes.Values.Count != 1
+        if (node.Axes is null
+            || !context.TryGetTensorInitializer(node.Axes.Name, out var axes)
+            || axes is not { ElementType: CompilerElementType.Int64, Values.Count: 1 }
             || axes.Values[0] is not CompilerSignedIntegerLiteral axis)
         {
             throw Unsupported(operation.Span, "Squeeze requires a static int64 axes initializer with exactly one axis.");
         }
 
-        return $"{CompilerCSharpNaming.Identifier(squeeze.Data.Name)}.squeeze({axis.Value})";
+        var result = $"{CompilerCSharpNaming.Identifier(node.Data.Name)}.squeeze({axis.Value})";
+
+        return result;
+    }
+
+    protected override string PrintTorchSharpCompatibility(
+        CompilerOnnxStep operation,
+        CompilerTorchSharpPrintContext context
+    )
+    {
+        if (!IsLegacyAttributeForm(operation.Node))
+        {
+            throw Unsupported(operation.Span, $"Squeeze requires the generated node type '{nameof(Onnxify.Squeeze)}'.");
+        }
+
+        var result = PrintLegacySqueeze(operation, context);
+
+        return result;
+    }
+
+    /// <summary>
+    /// Печатает прежнюю атрибутную форму Squeeze, нормализуя отрицательные оси по известному рангу входа.
+    /// </summary>
+    private static string PrintLegacySqueeze(CompilerOnnxStep operation, CompilerTorchSharpPrintContext context)
+    {
+        if (operation.Node.Attributes
+            .FirstOrDefault(static attribute => attribute.Name == "axes")
+            ?.GetValue() is not long[] legacyAxes)
+        {
+            throw Unsupported(operation.Span, "Legacy Squeeze requires a static int64 axes attribute.");
+        }
+
+        var inputName = operation.Node.Inputs[0].Name;
+        var input = CompilerCSharpNaming.Identifier(inputName);
+        var inputRank = context.TryGetValueType(inputName, out var inputType)
+            && inputType is CompilerTensorType { Dimensions: { } dimensions }
+                ? dimensions.Count
+                : (int?)null;
+        if (inputRank is null && legacyAxes.Any(static axis => axis < 0))
+        {
+            throw Unsupported(
+                operation.Span,
+                "Legacy Squeeze with negative axes requires a statically known input rank."
+            );
+        }
+
+        var rank = inputRank ?? 0;
+        var normalizedAxes = legacyAxes
+            .Select(axis => axis < 0 ? axis + rank : axis)
+            .ToArray();
+        if (normalizedAxes.Any(axis => axis < 0 || (inputRank is { } knownRank && axis >= knownRank))
+            || normalizedAxes.Distinct().Count() != normalizedAxes.Length)
+        {
+            throw Unsupported(operation.Span, "Legacy Squeeze axes must be unique and within the input rank.");
+        }
+
+        var result = normalizedAxes
+            .OrderByDescending(static axis => axis)
+            .Aggregate(input, static (current, axis) => $"{current}.squeeze({axis})");
+
+        return result;
     }
 
     public override string? ValidateOnnxNode(OnnxNode node, IReadOnlyDictionary<string, CompilerType> knownTypes)
@@ -123,7 +160,10 @@ internal sealed class SqueezeOperator() : CompilerOperator<Onnxify.Squeeze>(Comp
             && node.Attributes.FirstOrDefault(static attribute => attribute.Name == "axes")?.GetValue() is long[];
     }
 
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         if (expression is not CompilerInvocationExpression invocation)
         {

@@ -1,4 +1,4 @@
-using Onnxify;
+﻿using Onnxify;
 
 namespace Onnxify.Compiler.Operators;
 
@@ -65,7 +65,10 @@ internal sealed class ClipOperator() : CompilerOperator<Onnxify.Clip>(CompilerOp
             : base.PrepareOperationForTorchSharp(operation);
     }
 
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         if (expression is not CompilerInvocationExpression invocation)
         {
@@ -344,27 +347,23 @@ internal sealed class ClipOperator() : CompilerOperator<Onnxify.Clip>(CompilerOp
         return $"{CompilerCSharpNaming.Identifier(node.Input.Name)}.clamp({min}, {max})";
     }
 
-    public override string PrintTorchSharp(
+    protected override string PrintTorchSharp(
+        Onnxify.Clip node,
         CompilerOnnxStep operation,
-        CompilerTorchSharpPrintContext context)
+        CompilerTorchSharpPrintContext context
+    )
     {
-        var originalNode = operation.Node;
-        if (IsLegacyAttributeFormClip(originalNode))
+        if (IsLegacyAttributeFormClip(operation.Node))
         {
-            var legacyMinimum = originalNode.Attributes.FirstOrDefault(static attribute => attribute.Name == "min")?.GetValue();
-            var legacyMaximum = originalNode.Attributes.FirstOrDefault(static attribute => attribute.Name == "max")?.GetValue();
-            return $"{CompilerCSharpNaming.Identifier(originalNode.Inputs[0].Name)}.clamp({PrintLegacyBound(legacyMinimum)}, {PrintLegacyBound(legacyMaximum)})";
+            return PrintLegacyClip(operation);
         }
 
-        if (!TryGetTypedNode(operation.Node, out var clip))
-        {
-            throw Unsupported(operation.Span, $"Clip requires generated node type '{nameof(Onnxify.Clip)}'.");
-        }
+        var input = CompilerCSharpNaming.Identifier(node.Input.Name);
+        var min = PrintBound(node.Min);
+        var max = PrintBound(node.Max);
+        var result = $"{input}.clamp({min}, {max})";
 
-        var input = CompilerCSharpNaming.Identifier(clip.Input.Name);
-        var min = PrintBound(clip.Min);
-        var max = PrintBound(clip.Max);
-        return $"{input}.clamp({min}, {max})";
+        return result;
 
         string PrintBound(IOnnxGraphEdge? bound)
         {
@@ -384,8 +383,42 @@ internal sealed class ClipOperator() : CompilerOperator<Onnxify.Clip>(CompilerOp
                 && boundType is CompilerTensorType tensorType
                     ? CSharpScalarType(tensorType.ElementType)
                     : "float";
-            return $"{CompilerCSharpNaming.Identifier(bound.Name)}.item<{scalarType}>()";
+            var result = $"{CompilerCSharpNaming.Identifier(bound.Name)}.item<{scalarType}>()";
+
+            return result;
         }
+    }
+
+    protected override string PrintTorchSharpCompatibility(
+        CompilerOnnxStep operation,
+        CompilerTorchSharpPrintContext context
+    )
+    {
+        if (!IsLegacyAttributeFormClip(operation.Node))
+        {
+            throw Unsupported(operation.Span, $"Clip requires generated node type '{nameof(Onnxify.Clip)}'.");
+        }
+
+        var result = PrintLegacyClip(operation);
+
+        return result;
+    }
+
+    private static string PrintLegacyClip(CompilerOnnxStep operation)
+    {
+        var originalNode = operation.Node;
+        var legacyMinimum = originalNode.Attributes
+            .FirstOrDefault(static attribute => attribute.Name == "min")
+            ?.GetValue();
+        var legacyMaximum = originalNode.Attributes
+            .FirstOrDefault(static attribute => attribute.Name == "max")
+            ?.GetValue();
+        var input = CompilerCSharpNaming.Identifier(originalNode.Inputs[0].Name);
+        var minimum = PrintLegacyBound(legacyMinimum);
+        var maximum = PrintLegacyBound(legacyMaximum);
+        var result = $"{input}.clamp({minimum}, {maximum})";
+
+        return result;
     }
 
     public override string? ValidateOnnxNode(

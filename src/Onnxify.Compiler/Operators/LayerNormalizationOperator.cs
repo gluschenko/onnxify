@@ -1,4 +1,4 @@
-using Onnxify.Compiler.Operators.Helpers;
+﻿using Onnxify.Compiler.Operators.Helpers;
 
 namespace Onnxify.Compiler.Operators;
 
@@ -13,26 +13,43 @@ internal sealed class LayerNormalizationOperator() : CompilerOperator<Onnxify.La
     public override int MaximumOutputCount => 3;
     protected override bool AllowsEmptyOptionalInputs => true;
     protected override bool AllowsEmptyOptionalOutputs => true;
-    public override string PrintTorchSharp(CompilerOnnxStep operation, CompilerTorchSharpPrintContext context)
+    protected override string PrintTorchSharp(
+        Onnxify.LayerNormalization node,
+        CompilerOnnxStep operation,
+        CompilerTorchSharpPrintContext context
+    )
     {
-        if (operation.Node is not Onnxify.LayerNormalization node) throw Unsupported(operation.Span, "Expected LayerNormalization node.");
-        if (operation.Outputs.Skip(1).Any(output => context.IsValueUsed(output.Name)))
+        if (node.Outputs.Skip(1).Any(output => context.IsValueUsed(output.Name)))
+        {
             throw Unsupported(operation.Span, "LayerNormalization Mean and InvStdDev outputs are not supported when consumed.");
-        var x = CompilerCSharpNaming.Identifier(node.Inputs[0].Name);
-        var scale = CompilerCSharpNaming.Identifier(node.Inputs[1].Name);
-        var bias = node.Inputs.Count > 2 && !string.IsNullOrEmpty(node.Inputs[2].Name) ? CompilerCSharpNaming.Identifier(node.Inputs[2].Name) : "null";
+        }
+
+        var x = CompilerCSharpNaming.Identifier(node.X.Name);
+        var scale = CompilerCSharpNaming.Identifier(node.Scale.Name);
+        var bias = node.B is not null ? CompilerCSharpNaming.Identifier(node.B.Name) : "null";
         var axis = node.Attributes.FirstOrDefault(attribute => attribute.Name == "axis")?.GetValue() as long? ?? -1;
         var epsilon = node.Attributes.FirstOrDefault(attribute => attribute.Name == "epsilon")?.GetValue() as float? ?? 1e-5f;
         var stashType = node.Attributes.FirstOrDefault(attribute => attribute.Name == "stash_type")?.GetValue() as long? ?? 1;
         if (stashType != 1)
+        {
             throw Unsupported(operation.Span, "LayerNormalization TorchSharp lowering supports ONNX stash_type=1.");
+        }
+
         if (axis != -1)
+        {
             throw Unsupported(operation.Span, "LayerNormalization lowering currently supports normalization over the final tensor dimension.");
-        return $"torch.nn.functional.layer_norm({x}, {scale}.shape, {scale}, {bias}, eps: {epsilon:R}f)";
+        }
+
+        var result = $"torch.nn.functional.layer_norm({x}, {scale}.shape, {scale}, {bias}, eps: {epsilon:R}f)";
+
+        return result;
     }
     protected override string PrintTorchSharp(Onnxify.LayerNormalization node, CompilerSourceSpan? span) => throw Unsupported(span, "LayerNormalization needs tree context to validate auxiliary outputs.");
 
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         if (context.CallName != "torch.nn.functional.layer_norm"
             || context.Receiver is not null
@@ -51,16 +68,23 @@ internal sealed class LayerNormalizationOperator() : CompilerOperator<Onnxify.La
             : null;
         var epsilon = invocation.Arguments.Count > 4 ? context.RequireNumericLiteral(invocation.Arguments[4], "eps") : 1e-5f;
         var output = context.RequireSingleOutputEdge(this);
-        context.AddOperation(this, new Onnxify.LayerNormalization("layer_normalization", new Onnxify.LayerNormalizationInputOutputOptions
-        {
-            X = new OnnxEdge(input.Name),
-            Scale = new OnnxEdge(scale.Name),
-            B = bias,
-            Axis = inputDimensions.Count - normalizedShape.Length,
-            Epsilon = epsilon,
-            StashType = 1,
-            Y = output,
-        }), expression.Span);
+        context.AddOperation(
+            compilerOperator: this,
+            node: new Onnxify.LayerNormalization(
+                "layer_normalization",
+                new Onnxify.LayerNormalizationInputOutputOptions
+                {
+                    X = new OnnxEdge(input.Name),
+                    Scale = new OnnxEdge(scale.Name),
+                    B = bias,
+                    Axis = inputDimensions.Count - normalizedShape.Length,
+                    Epsilon = epsilon,
+                    StashType = 1,
+                    Y = output,
+                }
+            ),
+            span: expression.Span
+        );
         return true;
     }
 }

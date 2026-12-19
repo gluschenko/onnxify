@@ -1,4 +1,4 @@
-using Onnxify;
+﻿using Onnxify;
 
 namespace Onnxify.Compiler.Operators;
 
@@ -45,7 +45,10 @@ internal abstract class BitwiseBinaryOperator<TNode>(string name, string methodN
         return $"torch.{MethodName}({left}, {right})";
     }
 
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         var operands = expression switch
         {
@@ -149,7 +152,10 @@ internal sealed class BitwiseNotOperator() : UnaryOperator<Onnxify.BitwiseNot>("
         return $"torch.bitwise_not({CompilerCSharpNaming.Identifier(node.Inputs[0].Name)})";
     }
 
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         var operand = expression switch
         {
@@ -227,7 +233,10 @@ internal sealed class BitShiftOperator() : CompilerOperator<Onnxify.BitShift>(Co
         return $"torch.{method}({left}, {right})";
     }
 
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         throw context.Unsupported(
             expression,

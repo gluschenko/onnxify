@@ -1,4 +1,4 @@
-using Onnxify;
+﻿using Onnxify;
 using Onnxify.Compiler;
 
 namespace Onnxify.Compiler.Operators;
@@ -37,7 +37,10 @@ internal sealed class IsInfOperator() : UnaryMethodOperator<Onnxify.IsInf>(
         return $"torch.{function}({CompilerCSharpNaming.Identifier(node.X.Name)})";
     }
 
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         if (expression is not CompilerInvocationExpression invocation)
         {

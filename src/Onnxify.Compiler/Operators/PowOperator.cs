@@ -1,4 +1,4 @@
-using Onnxify;
+﻿using Onnxify;
 
 namespace Onnxify.Compiler.Operators;
 
@@ -8,7 +8,10 @@ namespace Onnxify.Compiler.Operators;
 [CompilerTorchOperator("_operator::pow")]
 internal sealed class PowOperator() : BinaryOperator<Onnxify.Pow>("Pow", "pow", true)
 {
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         IReadOnlyList<CompilerExpression> operands = expression switch
         {
@@ -54,7 +57,7 @@ internal sealed class PowOperator() : BinaryOperator<Onnxify.Pow>("Pow", "pow", 
             return true;
         }
 
-        return base.TryScanTorchSharp(context, expression);
+        return base.TryScanTorchSharpExpression(context, expression);
     }
 
     public override string? ValidateOnnxNode(OnnxNode node, IReadOnlyDictionary<string, CompilerType> knownTypes)
@@ -107,22 +110,27 @@ internal sealed class PowOperator() : BinaryOperator<Onnxify.Pow>("Pow", "pow", 
         return $"{CompilerCSharpNaming.Identifier(node.Inputs[0].Name)}.pow({CompilerCSharpNaming.Identifier(node.Inputs[1].Name)})";
     }
 
-    public override string PrintTorchSharp(CompilerOnnxStep operation, CompilerTorchSharpPrintContext context)
+    protected override string PrintTorchSharp(
+        Onnxify.Pow node,
+        CompilerOnnxStep operation,
+        CompilerTorchSharpPrintContext context
+    )
     {
-        var expression = PrintTorchSharp(operation);
-        if (operation.Node is not Onnxify.Pow pow
-            || !context.TryGetValueType(pow.X.Name, out var baseValueType)
+        var expression = PrintTorchSharp(node, operation.Span);
+        if (!context.TryGetValueType(node.X.Name, out var baseValueType)
             || baseValueType is not CompilerTensorType baseTensorType
-            || !context.TryGetValueType(pow.Y.Name, out var exponentValueType)
+            || !context.TryGetValueType(node.Y.Name, out var exponentValueType)
             || exponentValueType is not CompilerTensorType exponentTensorType
             || baseTensorType.ElementType == exponentTensorType.ElementType
-            || !context.TryGetValueType(pow.Z.Name, out var outputValueType)
+            || !context.TryGetValueType(node.Z.Name, out var outputValueType)
             || outputValueType is not CompilerTensorType outputTensorType)
         {
             return expression;
         }
 
         var scalarType = CompilerElementTypeMap.ToTorchSharpScalarTypeName(outputTensorType.ElementType);
-        return $"({expression}).to_type(torch.ScalarType.{scalarType})";
+        var result = $"({expression}).to_type(torch.ScalarType.{scalarType})";
+
+        return result;
     }
 }

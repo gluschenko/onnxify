@@ -1,4 +1,4 @@
-using Onnxify;
+﻿using Onnxify;
 
 namespace Onnxify.Compiler.Operators;
 
@@ -57,58 +57,90 @@ internal sealed class UnsqueezeOperator() : CompilerOperator<Onnxify.Unsqueeze>(
         throw Unsupported(span, "Unsqueeze printing requires its static axes initializer.");
     }
 
-    public override string PrintTorchSharp(CompilerOnnxStep operation, CompilerTorchSharpPrintContext context)
+    protected override string PrintTorchSharp(
+        Onnxify.Unsqueeze node,
+        CompilerOnnxStep operation,
+        CompilerTorchSharpPrintContext context
+    )
     {
         if (IsLegacyAttributeForm(operation.Node))
         {
-            var data = CompilerCSharpNaming.Identifier(operation.Inputs[0].Name);
-            if (operation.Node.Attributes.FirstOrDefault(attribute => attribute.Name == "axes")?.GetValue() is long[] legacyAxes)
-            {
-                var inputName = operation.Node.Inputs[0].Name;
-                var inputRank = context.TryGetValueType(inputName, out var inputType)
-                    && inputType is CompilerTensorType { Dimensions: { } dimensions }
-                        ? dimensions.Count
-                        : (int?)null;
-                var outputRank = inputRank is { } knownInputRank
-                    ? knownInputRank + legacyAxes.Length
-                    : (int?)null;
-                if (outputRank is null && legacyAxes.Any(static axis => axis < 0))
-                {
-                    throw Unsupported(operation.Span, "Legacy Unsqueeze with negative axes requires a statically known input rank.");
-                }
+            return PrintLegacyUnsqueeze(operation, context);
+        }
 
-                var normalizedAxes = legacyAxes
-                    .Select(axis => axis < 0 ? axis + outputRank!.Value : axis)
-                    .ToArray();
-                if (normalizedAxes.Any(axis => axis < 0 || (outputRank is { } rank && axis >= rank))
-                    || normalizedAxes.Distinct().Count() != normalizedAxes.Length)
-                {
-                    throw Unsupported(operation.Span, "Legacy Unsqueeze axes must be unique and within the output rank.");
-                }
+        var data = CompilerCSharpNaming.Identifier(node.Data.Name);
+        var axesName = CompilerCSharpNaming.Identifier(node.Axes.Name);
+        var result = context.TryGetTensorInitializer(node.Axes.Name, out var axes)
+            && axes is { ElementType: CompilerElementType.Int64, Values.Count: 1 }
+            && axes.Values[0] is CompilerSignedIntegerLiteral axis
+                ? $"{data}.unsqueeze({axis.Value})"
+                : $"{data}.unsqueeze({axesName}.item<long>())";
 
-                return normalizedAxes
-                    .OrderBy(static axis => axis)
-                    .Aggregate(data, static (current, axis) => $"{current}.unsqueeze({axis})");
-            }
+        return result;
+    }
 
+    protected override string PrintTorchSharpCompatibility(
+        CompilerOnnxStep operation,
+        CompilerTorchSharpPrintContext context
+    )
+    {
+        if (!IsLegacyAttributeForm(operation.Node))
+        {
+            throw Unsupported(
+                operation.Span,
+                $"Unsqueeze requires the generated node type '{nameof(Onnxify.Unsqueeze)}'."
+            );
+        }
+
+        var result = PrintLegacyUnsqueeze(operation, context);
+
+        return result;
+    }
+
+    /// <summary>
+    /// Печатает прежнюю атрибутную форму Unsqueeze, нормализуя отрицательные оси по рангу результата.
+    /// </summary>
+    private static string PrintLegacyUnsqueeze(CompilerOnnxStep operation, CompilerTorchSharpPrintContext context)
+    {
+        if (operation.Node.Attributes
+            .FirstOrDefault(static attribute => attribute.Name == "axes")
+            ?.GetValue() is not long[] legacyAxes)
+        {
             throw Unsupported(operation.Span, "Legacy Unsqueeze requires a static int64 axes attribute.");
         }
 
-        if (!TryGetTypedNode(operation.Node, out var unsqueeze))
+        var inputName = operation.Node.Inputs[0].Name;
+        var input = CompilerCSharpNaming.Identifier(inputName);
+        var inputRank = context.TryGetValueType(inputName, out var inputType)
+            && inputType is CompilerTensorType { Dimensions: { } dimensions }
+                ? dimensions.Count
+                : (int?)null;
+        var outputRank = inputRank is { } knownInputRank
+            ? knownInputRank + legacyAxes.Length
+            : (int?)null;
+        if (outputRank is null && legacyAxes.Any(static axis => axis < 0))
         {
-            throw Unsupported(operation.Span, "Unsqueeze requires the generated ONNX Unsqueeze node type.");
+            throw Unsupported(
+                operation.Span,
+                "Legacy Unsqueeze with negative axes requires a statically known input rank."
+            );
         }
 
-        if (context.TryGetTensorInitializer(unsqueeze.Axes.Name, out var axes)
-            && axes is not null
-            && axes.ElementType == CompilerElementType.Int64
-            && axes.Values.Count == 1
-            && axes.Values[0] is CompilerSignedIntegerLiteral axis)
+        var rank = outputRank ?? 0;
+        var normalizedAxes = legacyAxes
+            .Select(axis => axis < 0 ? axis + rank : axis)
+            .ToArray();
+        if (normalizedAxes.Any(axis => axis < 0 || (outputRank is { } knownRank && axis >= knownRank))
+            || normalizedAxes.Distinct().Count() != normalizedAxes.Length)
         {
-            return $"{CompilerCSharpNaming.Identifier(unsqueeze.Data.Name)}.unsqueeze({axis.Value})";
+            throw Unsupported(operation.Span, "Legacy Unsqueeze axes must be unique and within the output rank.");
         }
 
-        return $"{CompilerCSharpNaming.Identifier(unsqueeze.Data.Name)}.unsqueeze({CompilerCSharpNaming.Identifier(unsqueeze.Axes.Name)}.item<long>())";
+        var result = normalizedAxes
+            .OrderBy(static axis => axis)
+            .Aggregate(input, static (current, axis) => $"{current}.unsqueeze({axis})");
+
+        return result;
     }
 
     public override string? ValidateOnnxNode(OnnxNode node, IReadOnlyDictionary<string, CompilerType> knownTypes)
@@ -136,7 +168,10 @@ internal sealed class UnsqueezeOperator() : CompilerOperator<Onnxify.Unsqueeze>(
             && node.Attributes.FirstOrDefault(static attribute => attribute.Name == "axes")?.GetValue() is long[];
     }
 
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         if (expression is not CompilerInvocationExpression invocation)
         {

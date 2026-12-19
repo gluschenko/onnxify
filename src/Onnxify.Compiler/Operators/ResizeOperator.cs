@@ -1,4 +1,4 @@
-using Onnxify;
+﻿using Onnxify;
 using Onnxify.Compiler.Operators.Helpers;
 
 namespace Onnxify.Compiler.Operators;
@@ -108,19 +108,21 @@ internal sealed class ResizeOperator() : CompilerOperator<Onnxify.Resize>(Compil
         return result;
     }
 
-    public override string PrintTorchSharp(CompilerOnnxStep operation, CompilerTorchSharpPrintContext context)
+    protected override string PrintTorchSharp(
+        Onnxify.Resize node,
+        CompilerOnnxStep operation,
+        CompilerTorchSharpPrintContext context
+    )
     {
-        if (!TryGetTypedNode(operation.Node, out var node))
-        {
-            throw Unsupported(operation.Span, "Resize requires a generated ONNX Resize node.");
-        }
-
         var result = PrintTorchSharp(node, operation.Span);
 
         return result;
     }
 
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         if (context.CallName != "torch.nn.functional.interpolate" || context.Invocation is not { Arguments.Count: >= 2 and <= 5 } call)
         {

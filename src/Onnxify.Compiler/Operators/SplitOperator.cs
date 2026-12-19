@@ -1,4 +1,4 @@
-using Onnxify;
+﻿using Onnxify;
 using Onnxify.Compiler.Operators.Helpers;
 
 namespace Onnxify.Compiler.Operators;
@@ -32,18 +32,17 @@ internal sealed class SplitOperator() : CompilerOperator<Onnxify.Split>(Compiler
         throw Unsupported(span, "Split printing requires statically known split sizes or a fixed output count.");
     }
 
-    public override string PrintTorchSharp(CompilerOnnxStep operation, CompilerTorchSharpPrintContext context)
+    protected override string PrintTorchSharp(
+        Onnxify.Split node,
+        CompilerOnnxStep operation,
+        CompilerTorchSharpPrintContext context
+    )
     {
-        if (operation.Node is not Onnxify.Split split)
+        var inputName = CompilerCSharpNaming.Identifier(node.Input.Name);
+        if (node.InputSplit is not null)
         {
-            throw Unsupported(operation.Span, "Split requires the generated ONNX Split node type.");
-        }
-
-        var inputName = CompilerCSharpNaming.Identifier(split.Input.Name);
-        if (split.InputSplit is not null)
-        {
-            if (!context.TryGetTensorInitializer(split.InputSplit.Name, out var initializer)
-                || initializer!.ElementType != CompilerElementType.Int64
+            if (!context.TryGetTensorInitializer(node.InputSplit.Name, out var initializer)
+                || initializer is not { ElementType: CompilerElementType.Int64 }
                 || initializer.Values.Any(static value => value is not CompilerSignedIntegerLiteral))
             {
                 throw Unsupported(operation.Span, "Split sizes must be a static int64 initializer.");
@@ -52,20 +51,26 @@ internal sealed class SplitOperator() : CompilerOperator<Onnxify.Split>(Compiler
             var sizes = initializer.Values.Cast<CompilerSignedIntegerLiteral>()
                 .Select(static value => value.Value)
                 .ToArray();
-            if (sizes.Length != split.Out.Count || sizes.Any(static size => size < 0))
+            if (sizes.Length != node.Out.Count || sizes.Any(static size => size < 0))
             {
                 throw Unsupported(operation.Span, "Split size count must match the node output count and sizes must be non-negative.");
             }
 
-            return $"torch.split({inputName}, new long[] {{ {StaticInt64Vector.Format(sizes)} }}, dim: {split.Axis ?? 0})";
+            var sizesText = StaticInt64Vector.Format(sizes);
+            var axis = node.Axis ?? 0;
+            var splitResult = $"torch.split({inputName}, new long[] {{ {sizesText} }}, dim: {axis})";
+
+            return splitResult;
         }
 
-        if (split.NumOutputs != split.Out.Count)
+        if (node.NumOutputs != node.Out.Count)
         {
             throw Unsupported(operation.Span, "Split num_outputs must be statically known and match the node output count.");
         }
 
-        return $"torch.chunk({inputName}, {split.NumOutputs}, dim: {split.Axis ?? 0})";
+        var result = $"torch.chunk({inputName}, {node.NumOutputs}, dim: {node.Axis ?? 0})";
+
+        return result;
     }
 
     public override string? ValidateOnnxNode(OnnxNode node, IReadOnlyDictionary<string, CompilerType> knownTypes)
@@ -90,7 +95,10 @@ internal sealed class SplitOperator() : CompilerOperator<Onnxify.Split>(Compiler
         return null;
     }
 
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         if (expression is not CompilerInvocationExpression invocation)
         {

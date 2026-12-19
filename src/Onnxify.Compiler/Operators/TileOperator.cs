@@ -1,4 +1,4 @@
-using Onnxify;
+﻿using Onnxify;
 using Onnxify.Compiler.Operators.Helpers;
 
 namespace Onnxify.Compiler.Operators;
@@ -21,11 +21,14 @@ internal sealed class TileOperator() : CompilerOperator<Onnxify.Tile>(CompilerOp
         throw Unsupported(span, "Tile requires a static repeats initializer.");
     }
 
-    public override string PrintTorchSharp(CompilerOnnxStep operation, CompilerTorchSharpPrintContext context)
+    protected override string PrintTorchSharp(
+        Onnxify.Tile node,
+        CompilerOnnxStep operation,
+        CompilerTorchSharpPrintContext context
+    )
     {
-        if (operation.Node is not Onnxify.Tile tile
-            || !context.TryGetTensorInitializer(tile.Repeats.Name, out var repeats)
-            || repeats!.ElementType != CompilerElementType.Int64
+        if (!context.TryGetTensorInitializer(node.Repeats.Name, out var repeats)
+            || repeats is not { ElementType: CompilerElementType.Int64 }
             || repeats.Values.Any(static value => value is not CompilerSignedIntegerLiteral))
         {
             throw Unsupported(operation.Span, "Tile requires a static int64 repeats initializer.");
@@ -37,7 +40,11 @@ internal sealed class TileOperator() : CompilerOperator<Onnxify.Tile>(CompilerOp
             throw Unsupported(operation.Span, "Tile repeats must be non-negative.");
         }
 
-        return $"{CompilerCSharpNaming.Identifier(tile.Input.Name)}.repeat(new long[] {{ {StaticInt64Vector.Format(dimensions)} }})";
+        var input = CompilerCSharpNaming.Identifier(node.Input.Name);
+        var repeatsText = StaticInt64Vector.Format(dimensions);
+        var result = $"{input}.repeat(new long[] {{ {repeatsText} }})";
+
+        return result;
     }
 
     public override string? ValidateOnnxNode(OnnxNode node, IReadOnlyDictionary<string, CompilerType> knownTypes)
@@ -53,7 +60,10 @@ internal sealed class TileOperator() : CompilerOperator<Onnxify.Tile>(CompilerOp
                 : null;
     }
 
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         if (expression is not CompilerInvocationExpression invocation)
         {

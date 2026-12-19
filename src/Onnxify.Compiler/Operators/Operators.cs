@@ -1,4 +1,4 @@
-using Onnxify;
+﻿using Onnxify;
 using Onnxify.Compiler.Operators.Helpers;
 
 namespace Onnxify.Compiler.Operators;
@@ -101,7 +101,10 @@ internal sealed class AddOperator() : BinaryArithmeticOperator<Onnxify.Add>("Add
 {
     protected override bool AllowsExplicitDefaultAlpha => true;
 
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         // ONNXScript's aten_add converter lowers Boolean tensor inputs to logical Or.
         if (TryScanKnownBooleanInputsAsIdentity(context, expression, new IdentityOperator()))
@@ -117,7 +120,7 @@ internal sealed class AddOperator() : BinaryArithmeticOperator<Onnxify.Add>("Add
                 allowsAnyNonZeroAlpha: true,
                 allowsNumericBooleanScalar: true)
             || AlphaScaledBinaryLowering.TryScan(context, expression, this)
-            || base.TryScanTorchSharp(context, expression);
+            || base.TryScanTorchSharpExpression(context, expression);
     }
 
     public override string? ValidateOnnxNode(
@@ -199,7 +202,10 @@ internal sealed class DivOperator() : BinaryArithmeticOperator<Onnxify.Div>(
 {
     protected override bool AllowsExplicitNullOptionalArgument => true;
 
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         IReadOnlyList<CompilerExpression> operands = expression switch
         {
@@ -214,7 +220,7 @@ internal sealed class DivOperator() : BinaryArithmeticOperator<Onnxify.Div>(
 
         if (operands.Count != 3)
         {
-            return base.TryScanTorchSharp(context, expression);
+            return base.TryScanTorchSharpExpression(context, expression);
         }
 
         if (operands[2] is CompilerLiteralExpression { Literal: CompilerNullLiteral })
@@ -226,7 +232,7 @@ internal sealed class DivOperator() : BinaryArithmeticOperator<Onnxify.Div>(
                 return TryScanIntegerDivAsFloat(context, expression, integerReference, operands[1], integerType);
             }
 
-            return base.TryScanTorchSharp(context, expression);
+            return base.TryScanTorchSharpExpression(context, expression);
         }
 
         if (operands[2] is not CompilerLiteralExpression { Literal: CompilerStringLiteral mode }
@@ -252,16 +258,18 @@ internal sealed class DivOperator() : BinaryArithmeticOperator<Onnxify.Div>(
             or CompilerElementType.Int32 or CompilerElementType.Int64;
         CompilerValueReference rightValue;
         CompilerTensorType? rightTensorType = null;
-        if (rightIsTensor)
+        if (rightReference is { } rightTensorReference)
         {
-            var rightInput = context.Inputs.FirstOrDefault(input => string.Equals(input.Name, rightReference!.Name, StringComparison.Ordinal));
+            var rightInput = context.Inputs.FirstOrDefault(
+                input => string.Equals(input.Name, rightTensorReference.Name, StringComparison.Ordinal)
+            );
             if (rightInput?.Type is not CompilerTensorType rightType || rightType.ElementType != leftType.ElementType)
             {
                 throw context.Unsupported(expression, "TorchSharp div rounding modes require matching, statically known tensor input types.");
             }
 
             rightTensorType = rightType;
-            rightValue = new CompilerValueReference(rightReference!.Name);
+            rightValue = new CompilerValueReference(rightTensorReference.Name);
         }
         else if (!context.TryAddScalarInitializer(
             this,
@@ -294,11 +302,11 @@ internal sealed class DivOperator() : BinaryArithmeticOperator<Onnxify.Div>(
                 castLeftName,
                 new CompilerTensorType(CompilerElementType.Float32, leftType.Dimensions),
                 expression.Span));
-            if (rightIsTensor)
+            if (rightIsTensor && rightTensorType is { } knownRightType)
             {
                 context.Builder.AddIntermediateValue(new CompilerValue(
                     castRightName,
-                    new CompilerTensorType(CompilerElementType.Float32, rightTensorType!.Dimensions),
+                    new CompilerTensorType(CompilerElementType.Float32, knownRightType.Dimensions),
                     expression.Span));
             }
             context.Builder.AddIntermediateValue(new CompilerValue(
@@ -417,11 +425,11 @@ internal sealed class DivOperator() : BinaryArithmeticOperator<Onnxify.Div>(
             leftCastName,
             new CompilerTensorType(CompilerElementType.Float32, leftType.Dimensions),
             expression.Span));
-        if (rightReference is not null)
+        if (rightType is { } tensorRightType)
         {
             context.Builder.AddIntermediateValue(new CompilerValue(
                 rightCastName,
-                new CompilerTensorType(CompilerElementType.Float32, rightType!.Dimensions),
+                new CompilerTensorType(CompilerElementType.Float32, tensorRightType.Dimensions),
                 expression.Span));
         }
         var castOperator = new CastOperator();
@@ -502,11 +510,14 @@ internal sealed class GreaterOperator() : BinaryOperator<Onnxify.Greater>(
     "Greater", "gt", true, CompilerElementType.Boolean, binaryToken: ">",
     forms: ["torch.gt", "Tensor.gt", "torch.greater", "Tensor.greater"])
 {
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         // ONNXScript's aten_gt Boolean branch is self AND NOT other.
         return TryScanKnownBooleanOrderedComparison(context, expression, new AndOperator(), negateLeft: false)
-            || base.TryScanTorchSharp(context, expression);
+            || base.TryScanTorchSharpExpression(context, expression);
     }
 
     public override string? ValidateOnnxNode(OnnxNode node, IReadOnlyDictionary<string, CompilerType> knownTypes) => ValidateComparison(node, knownTypes);
@@ -530,11 +541,14 @@ internal sealed class GreaterOrEqualOperator() : BinaryOperator<Onnxify.GreaterO
     "GreaterOrEqual", "ge", true, CompilerElementType.Boolean, binaryToken: ">=",
     forms: ["torch.ge", "Tensor.ge", "torch.greater_equal", "Tensor.greater_equal"])
 {
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         // ONNXScript's aten_ge Boolean branch is self OR NOT other.
         return TryScanKnownBooleanOrderedComparison(context, expression, new OrOperator(), negateLeft: false)
-            || base.TryScanTorchSharp(context, expression);
+            || base.TryScanTorchSharpExpression(context, expression);
     }
 
     public override string? ValidateOnnxNode(OnnxNode node, IReadOnlyDictionary<string, CompilerType> knownTypes)
@@ -560,11 +574,14 @@ internal sealed class LessOperator() : BinaryOperator<Onnxify.Less>(
     "Less", "lt", true, CompilerElementType.Boolean, binaryToken: "<",
     forms: ["torch.lt", "Tensor.lt", "torch.less", "Tensor.less"])
 {
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         // ONNXScript's aten_lt Boolean branch is other AND NOT self.
         return TryScanKnownBooleanOrderedComparison(context, expression, new AndOperator(), negateLeft: true)
-            || base.TryScanTorchSharp(context, expression);
+            || base.TryScanTorchSharpExpression(context, expression);
     }
 
     public override string? ValidateOnnxNode(OnnxNode node, IReadOnlyDictionary<string, CompilerType> knownTypes)
@@ -583,11 +600,14 @@ internal sealed class LessOrEqualOperator() : BinaryOperator<Onnxify.LessOrEqual
     "LessOrEqual", "le", true, CompilerElementType.Boolean, binaryToken: "<=",
     forms: ["torch.le", "Tensor.le", "torch.less_equal", "Tensor.less_equal"])
 {
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         // ONNXScript's aten_le Boolean branch is other OR NOT self.
         return TryScanKnownBooleanOrderedComparison(context, expression, new OrOperator(), negateLeft: true)
-            || base.TryScanTorchSharp(context, expression);
+            || base.TryScanTorchSharpExpression(context, expression);
     }
 
     public override string? ValidateOnnxNode(OnnxNode node, IReadOnlyDictionary<string, CompilerType> knownTypes)
@@ -604,11 +624,14 @@ internal sealed class LogOperator() : UnaryMethodOperator<Onnxify.Log>("Log", "l
 [CompilerTorchOperator("aten::maximum")]
 internal sealed class MaxOperator() : BinaryMethodOperator<Onnxify.Max>("Max", "maximum")
 {
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         // ONNXScript's aten_maximum converter lowers Boolean tensor inputs to logical Or.
         return TryScanKnownBooleanInputsAsLogical(context, expression, new OrOperator())
-            || base.TryScanTorchSharp(context, expression);
+            || base.TryScanTorchSharpExpression(context, expression);
     }
 
     public override string? ValidateOnnxNode(OnnxNode node, IReadOnlyDictionary<string, CompilerType> knownTypes)
@@ -625,11 +648,14 @@ internal sealed class MaxOperator() : BinaryMethodOperator<Onnxify.Max>("Max", "
 [CompilerTorchOperator("aten::minimum")]
 internal sealed class MinOperator() : BinaryMethodOperator<Onnxify.Min>("Min", "minimum")
 {
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         // ONNXScript's aten_minimum converter lowers Boolean tensor inputs to logical And.
         return TryScanKnownBooleanInputsAsLogical(context, expression, new AndOperator())
-            || base.TryScanTorchSharp(context, expression);
+            || base.TryScanTorchSharpExpression(context, expression);
     }
 
     public override string? ValidateOnnxNode(OnnxNode node, IReadOnlyDictionary<string, CompilerType> knownTypes)
@@ -653,11 +679,14 @@ internal sealed class MulOperator() : BinaryArithmeticOperator<Onnxify.Mul>(
     "*",
     ["torch.mul", "Tensor.mul", "torch.multiply"])
 {
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         // ONNXScript's aten_mul converter lowers Boolean tensor inputs to logical And.
         return TryScanKnownBooleanInputsAsLogical(context, expression, new AndOperator())
-            || base.TryScanTorchSharp(context, expression);
+            || base.TryScanTorchSharpExpression(context, expression);
     }
 
     public override string? ValidateOnnxNode(OnnxNode node, IReadOnlyDictionary<string, CompilerType> knownTypes)
@@ -705,12 +734,14 @@ internal sealed class SignOperator() : UnaryMethodOperator<Onnxify.Sign>("Sign",
     public override IReadOnlyCollection<CompilerTorchSharpForm> TorchSharpForms { get; } = [];
     public override string? TorchSharpMethod => null;
 
-    public override string PrintTorchSharp(
+    protected override string PrintTorchSharp(
+        Onnxify.Sign node,
         CompilerOnnxStep operation,
-        CompilerTorchSharpPrintContext context)
+        CompilerTorchSharpPrintContext context
+    )
     {
-        var input = CompilerCSharpNaming.Identifier(operation.Node.Inputs[0].Name);
-        if (context.TryGetValueType(operation.Node.Inputs[0].Name, out var valueType)
+        var input = CompilerCSharpNaming.Identifier(node.Input.Name);
+        if (context.TryGetValueType(node.Input.Name, out var valueType)
             && valueType is CompilerTensorType { ElementType: CompilerElementType.Float32 or CompilerElementType.Float64 })
         {
             return $"torch.where(torch.isnan({input}), {input}, {input}.sign())";
@@ -742,10 +773,13 @@ internal sealed class SubOperator() : BinaryArithmeticOperator<Onnxify.Sub>(
 {
     protected override bool AllowsExplicitDefaultAlpha => true;
 
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         return AlphaScaledBinaryLowering.TryScan(context, expression, this)
-            || base.TryScanTorchSharp(context, expression);
+            || base.TryScanTorchSharpExpression(context, expression);
     }
 
     public override string? ValidateOnnxNode(OnnxNode node, IReadOnlyDictionary<string, CompilerType> knownTypes)

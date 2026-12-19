@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using Onnxify;
 using Onnxify.Compiler.Operators.Helpers;
 
@@ -29,7 +29,10 @@ internal sealed class ConvOperator() : CompilerOperator<Onnxify.Conv>(CompilerOp
         "strides",
     ];
 
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         if (expression is not CompilerInvocationExpression invocation)
         {

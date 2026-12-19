@@ -1,4 +1,4 @@
-using Onnxify;
+﻿using Onnxify;
 
 namespace Onnxify.Compiler.Operators;
 
@@ -81,7 +81,10 @@ internal sealed class CastOperator() : UnaryOperator<Onnxify.Cast>("Cast", "to_t
             or CompilerElementType.UInt8 or CompilerElementType.UInt16 or CompilerElementType.UInt32 or CompilerElementType.UInt64;
     }
 
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         if (expression is not CompilerInvocationExpression invocation || context.Receiver is null || invocation.Arguments.Count != 1
             || !CompilerOperatorRegistry.TryGetMemberPath(invocation.Arguments[0], out var targetType)

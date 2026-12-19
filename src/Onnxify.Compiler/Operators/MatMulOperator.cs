@@ -1,4 +1,4 @@
-using Onnxify;
+﻿using Onnxify;
 
 namespace Onnxify.Compiler.Operators;
 
@@ -83,7 +83,10 @@ internal sealed class MatMulOperator() : MatrixMultiplicationOperator<Onnxify.Ma
         return $"torch.matmul({CompilerCSharpNaming.Identifier(node.A.Name)}, {CompilerCSharpNaming.Identifier(node.B.Name)})";
     }
 
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         var operands = expression is CompilerInvocationExpression invocation
             ? (context.Receiver is null ? Array.Empty<CompilerExpression>() : [context.Receiver]).Concat(invocation.Arguments).ToArray()

@@ -1,4 +1,4 @@
-using Onnxify;
+﻿using Onnxify;
 using Onnxify.Compiler.Operators.Helpers;
 
 namespace Onnxify.Compiler.Operators;
@@ -39,11 +39,14 @@ internal sealed class ExpandOperator() : CompilerOperator<Onnxify.Expand>(Compil
             """;
     }
 
-    public override string PrintTorchSharp(CompilerOnnxStep operation, CompilerTorchSharpPrintContext context)
+    protected override string PrintTorchSharp(
+        Onnxify.Expand node,
+        CompilerOnnxStep operation,
+        CompilerTorchSharpPrintContext context
+    )
     {
-        if (operation.Node is not Onnxify.Expand expand
-            || !context.TryGetTensorInitializer(expand.Shape.Name, out var shape)
-            || shape!.ElementType != CompilerElementType.Int64
+        if (!context.TryGetTensorInitializer(node.Shape.Name, out var shape)
+            || shape is not { ElementType: CompilerElementType.Int64 }
             || shape.Values.Any(static value => value is not CompilerSignedIntegerLiteral))
         {
             throw Unsupported(operation.Span, "Expand requires a static int64 shape initializer.");
@@ -55,7 +58,11 @@ internal sealed class ExpandOperator() : CompilerOperator<Onnxify.Expand>(Compil
             throw Unsupported(operation.Span, "ONNX Expand cannot represent TorchSharp expand dimensions below zero.");
         }
 
-        return $"ExpandWithRuntimeShape({CompilerCSharpNaming.Identifier(expand.Input.Name)}, new long[] {{ {StaticInt64Vector.Format(dimensions)} }})";
+        var input = CompilerCSharpNaming.Identifier(node.Input.Name);
+        var dimensionsText = StaticInt64Vector.Format(dimensions);
+        var result = $"ExpandWithRuntimeShape({input}, new long[] {{ {dimensionsText} }})";
+
+        return result;
     }
 
     public override string? ValidateOnnxNode(OnnxNode node, IReadOnlyDictionary<string, CompilerType> knownTypes)
@@ -71,7 +78,10 @@ internal sealed class ExpandOperator() : CompilerOperator<Onnxify.Expand>(Compil
                 : null;
     }
 
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         if (expression is not CompilerInvocationExpression invocation)
         {

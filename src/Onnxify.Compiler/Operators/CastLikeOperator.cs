@@ -1,4 +1,4 @@
-using Onnxify;
+﻿using Onnxify;
 
 namespace Onnxify.Compiler.Operators;
 
@@ -95,7 +95,10 @@ internal sealed class CastLikeOperator() : CompilerOperator<Onnxify.CastLike>(Co
         return null;
     }
 
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         if (context.CallName != "Tensor.type_as"
             || context.Receiver is null

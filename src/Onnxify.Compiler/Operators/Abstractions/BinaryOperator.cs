@@ -260,7 +260,10 @@ internal abstract class BinaryOperator<TNode> : BroadcastOperator<TNode>
     protected virtual bool AllowsExplicitDefaultAlpha => false;
     protected virtual bool AllowsExplicitNullOptionalArgument => false;
 
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         IReadOnlyList<CompilerExpression> operands = expression switch
         {

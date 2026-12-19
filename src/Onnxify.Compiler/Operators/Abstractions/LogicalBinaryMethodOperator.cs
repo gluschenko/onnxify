@@ -1,4 +1,4 @@
-using Onnxify;
+﻿using Onnxify;
 
 namespace Onnxify.Compiler.Operators;
 
@@ -29,7 +29,10 @@ internal abstract class LogicalBinaryMethodOperator<TNode>(string name, string m
         inputTypes: [CompilerElementType.Boolean, CompilerElementType.Boolean])
     where TNode : OnnxNode
 {
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         IReadOnlyList<CompilerExpression> operands = expression switch
         {

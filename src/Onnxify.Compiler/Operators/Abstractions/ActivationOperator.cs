@@ -50,7 +50,10 @@ internal abstract class ActivationOperator<TNode> : CompilerOperator<TNode>
         return inputTypeError ?? ValidateOutputElementType(node, knownTypes);
     }
 
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         if (expression is not CompilerInvocationExpression invocation)
         {

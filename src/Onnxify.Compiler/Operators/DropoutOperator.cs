@@ -1,4 +1,4 @@
-namespace Onnxify.Compiler.Operators;
+﻿namespace Onnxify.Compiler.Operators;
 
 [CompilerTorchOperator("aten::dropout")]
 internal sealed class DropoutOperator() : CompilerOperator<Onnxify.Dropout>(CompilerOperatorIdentity.Onnx("Dropout"))
@@ -17,7 +17,10 @@ internal sealed class DropoutOperator() : CompilerOperator<Onnxify.Dropout>(Comp
         return CompilerCSharpNaming.Identifier(node.Inputs[0].Name);
     }
 
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         if (context.CallName != "torch.nn.functional.dropout" || context.Receiver is not null || context.Invocation is not { Arguments.Count: >= 1 and <= 3 } invocation)
             return false;

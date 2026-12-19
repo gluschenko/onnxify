@@ -1,4 +1,4 @@
-using Onnxify;
+﻿using Onnxify;
 using Onnxify.Compiler.Operators.Helpers;
 
 namespace Onnxify.Compiler.Operators;
@@ -59,18 +59,25 @@ internal sealed class TopKOperator() : CompilerOperator<Onnxify.TopK>(CompilerOp
         return result;
     }
 
-    public override string PrintTorchSharp(CompilerOnnxStep operation, CompilerTorchSharpPrintContext context)
+    protected override string PrintTorchSharp(
+        Onnxify.TopK node,
+        CompilerOnnxStep operation,
+        CompilerTorchSharpPrintContext context
+    )
     {
-        var suffix = operation.Outputs.Count > 1
-            && operation.Outputs.Skip(1).All(output => !context.IsValueUsed(output.Name))
+        var suffix = node.Outputs.Count > 1
+            && node.Outputs.Skip(1).All(output => !context.IsValueUsed(output.Name))
                 ? ".values"
                 : string.Empty;
-        var result = PrintTorchSharp(operation) + suffix;
+        var result = PrintTorchSharp(node, operation.Span) + suffix;
 
         return result;
     }
 
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         if (context.CallName != "torch.topk" || context.Invocation is not { Arguments.Count: >= 2 and <= 5 } call)
         {

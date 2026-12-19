@@ -1,4 +1,4 @@
-using Onnxify;
+﻿using Onnxify;
 using Onnxify.Compiler.Operators.Helpers;
 
 namespace Onnxify.Compiler.Operators;
@@ -15,7 +15,10 @@ internal sealed class GlobalAveragePoolOperator() : CompilerOperator<Onnxify.Glo
         CompilerTorchSharpForm.Call("torch.nn.functional.adaptive_avg_pool2d"),
     ];
 
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         if (expression is not CompilerInvocationExpression invocation)
         {

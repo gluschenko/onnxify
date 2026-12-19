@@ -1,4 +1,4 @@
-using Onnxify;
+﻿using Onnxify;
 using Onnxify.Compiler.Operators.Helpers;
 
 namespace Onnxify.Compiler.Operators;
@@ -20,20 +20,23 @@ internal sealed class SliceOperator() : CompilerOperator<Onnxify.Slice>(Compiler
         throw Unsupported(span, "Slice printing requires static starts, ends, axes, and optional steps initializers.");
     }
 
-    public override string PrintTorchSharp(CompilerOnnxStep operation, CompilerTorchSharpPrintContext context)
+    protected override string PrintTorchSharp(
+        Onnxify.Slice node,
+        CompilerOnnxStep operation,
+        CompilerTorchSharpPrintContext context
+    )
     {
-        if (operation.Node is not Onnxify.Slice slice
-            || slice.Axes is null
-            || !TryGetSingleValue(context, slice.Starts.Name, out var start)
-            || !TryGetSingleValue(context, slice.Ends.Name, out var end)
-            || !TryGetSingleValue(context, slice.Axes.Name, out var axis))
+        if (node.Axes is null
+            || !TryGetSingleValue(context, node.Starts.Name, out var start)
+            || !TryGetSingleValue(context, node.Ends.Name, out var end)
+            || !TryGetSingleValue(context, node.Axes.Name, out var axis))
         {
             throw Unsupported(operation.Span, "Slice requires static int64 starts, ends, and one explicit axis.");
         }
 
-        var step = slice.Steps is null
+        var step = node.Steps is null
             ? 1
-            : TryGetSingleValue(context, slice.Steps.Name, out var staticStep)
+            : TryGetSingleValue(context, node.Steps.Name, out var staticStep)
                 ? staticStep
                 : throw Unsupported(operation.Span, "Slice steps must be a static int64 initializer.");
         if (step <= 0)
@@ -41,7 +44,9 @@ internal sealed class SliceOperator() : CompilerOperator<Onnxify.Slice>(Compiler
             throw Unsupported(operation.Span, "TorchSharp Tensor.slice requires a positive step for an exact ONNX mapping.");
         }
 
-        return $"{CompilerCSharpNaming.Identifier(slice.Data.Name)}.slice({axis}, {start}, {end}, {step})";
+        var result = $"{CompilerCSharpNaming.Identifier(node.Data.Name)}.slice({axis}, {start}, {end}, {step})";
+
+        return result;
     }
 
     public override string? ValidateOnnxNode(OnnxNode node, IReadOnlyDictionary<string, CompilerType> knownTypes)
@@ -63,7 +68,10 @@ internal sealed class SliceOperator() : CompilerOperator<Onnxify.Slice>(Compiler
         return null;
     }
 
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         if (expression is not CompilerInvocationExpression invocation || context.Receiver is null)
         {
@@ -124,7 +132,7 @@ internal sealed class SliceOperator() : CompilerOperator<Onnxify.Slice>(Compiler
     {
         value = 0;
         return context.TryGetTensorInitializer(name, out var initializer)
-            && initializer!.ElementType is CompilerElementType.Int32 or CompilerElementType.Int64
+            && initializer is { ElementType: CompilerElementType.Int32 or CompilerElementType.Int64 }
             && initializer.Values.Count == 1
             && initializer.Values[0] switch
             {

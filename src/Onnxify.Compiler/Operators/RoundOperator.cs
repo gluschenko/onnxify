@@ -1,4 +1,4 @@
-using Onnxify;
+﻿using Onnxify;
 
 namespace Onnxify.Compiler.Operators;
 
@@ -9,11 +9,14 @@ internal sealed class RoundOperator() : UnaryMethodOperator<Onnxify.Round>(
     "round",
     supportedInputTypes: PointwiseSupportedElementTypes.Float16AndFloatCpu)
 {
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         if (context.Invocation is null)
         {
-            return base.TryScanTorchSharp(context, expression);
+            return base.TryScanTorchSharpExpression(context, expression);
         }
 
         var input = context.Receiver ?? context.Invocation.Arguments.FirstOrDefault();

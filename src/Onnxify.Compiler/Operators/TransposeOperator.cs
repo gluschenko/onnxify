@@ -1,4 +1,4 @@
-using Onnxify;
+﻿using Onnxify;
 
 namespace Onnxify.Compiler.Operators;
 
@@ -41,12 +41,16 @@ internal sealed class TransposeOperator() : CompilerOperator<Onnxify.Transpose>(
 
         return knownTypes.TryGetValue(transpose.Data.Name, out var inputType)
             && inputType is CompilerTensorType { Dimensions: not null } tensorType
-            && tensorType.Dimensions.Count != transpose.Perm!.Length
+            && transpose.Perm is { } permutation
+            && tensorType.Dimensions.Count != permutation.Length
             ? "Transpose permutation length must match the input tensor rank."
             : null;
     }
 
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         if (expression is not CompilerInvocationExpression invocation)
         {

@@ -22,7 +22,10 @@ internal abstract class UnaryOperator<TNode> : CompilerOperator<TNode>
         return $"{CompilerCSharpNaming.Identifier(node.Inputs[0].Name)}.{MethodName}()";
     }
 
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         var operand = expression switch
         {

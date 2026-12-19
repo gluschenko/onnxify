@@ -1,4 +1,4 @@
-using Onnxify;
+﻿using Onnxify;
 using Onnxify.Compiler.Operators.Helpers;
 
 namespace Onnxify.Compiler.Operators;
@@ -128,8 +128,13 @@ internal abstract class ReductionOperator<TNode>(string name, string torchName) 
         return result;
     }
 
-    public override string PrintTorchSharp(CompilerOnnxStep operation, CompilerTorchSharpPrintContext context)
+    protected override string PrintTorchSharp(
+        TNode _,
+        CompilerOnnxStep operation,
+        CompilerTorchSharpPrintContext context
+    )
     {
+        // Keep the imported form because typed projection may normalize legacy axes attributes.
         if (operation.Node.Inputs.Count < 2 || string.IsNullOrEmpty(operation.Node.Inputs[1].Name))
         {
             var node = operation.Node;
@@ -149,8 +154,9 @@ internal abstract class ReductionOperator<TNode>(string name, string torchName) 
 
             return operationResult;
         }
+
         if (!context.TryGetTensorInitializer(operation.Node.Inputs[1].Name, out var axesInitializer)
-            || axesInitializer?.ElementType != CompilerElementType.Int64
+            || axesInitializer is not { ElementType: CompilerElementType.Int64 }
             || axesInitializer.Values.Any(static value => value is not CompilerSignedIntegerLiteral))
             throw Unsupported(operation.Span, $"{OnnxName} axes must be a static int64 initializer.");
         var axes = axesInitializer.Values.Cast<CompilerSignedIntegerLiteral>().Select(static value => value.Value).ToArray();
@@ -170,7 +176,10 @@ internal abstract class ReductionOperator<TNode>(string name, string torchName) 
         return result;
     }
 
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         if (context.CallName != torchName || context.Invocation is not { Arguments.Count: >= 1 and <= 3 } call)
         {

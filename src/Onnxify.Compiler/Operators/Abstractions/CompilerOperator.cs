@@ -1,4 +1,4 @@
-using System.Diagnostics.CodeAnalysis;
+﻿using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -116,7 +116,8 @@ internal abstract class CompilerOperator
 
     public virtual string PrintTorchSharp(
         CompilerOnnxStep operation,
-        CompilerTorchSharpPrintContext context)
+        CompilerTorchSharpPrintContext context
+    )
     {
         return PrintTorchSharp(operation);
     }
@@ -354,6 +355,22 @@ internal abstract class CompilerOperator<TNode>(CompilerOperatorIdentity identit
 {
     public sealed override Type NodeType => typeof(TNode);
 
+    public sealed override bool TryScanTorchSharp(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
+    {
+        return TryScanTorchSharpExpression(context, expression);
+    }
+
+    protected virtual bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
+    {
+        return false;
+    }
+
     public sealed override CompilerOnnxStep CreateNode(
         string name,
         IEnumerable<CompilerValueReference> inputs,
@@ -400,6 +417,43 @@ internal abstract class CompilerOperator<TNode>(CompilerOperatorIdentity identit
         }
 
         return PrintTorchSharp(typedNode, operation.Span);
+    }
+
+    public sealed override string PrintTorchSharp(
+        CompilerOnnxStep operation,
+        CompilerTorchSharpPrintContext context
+    )
+    {
+        if (!TryGetTypedNode(operation.Node, out var typedNode))
+        {
+            return PrintTorchSharpCompatibility(operation, context);
+        }
+
+        return PrintTorchSharp(typedNode, operation, context);
+    }
+
+    /// <summary>
+    /// Печатает исходную ONNX-форму, если сгенерированный тип изменил бы входы или атрибуты.
+    /// Используется для сохранения совместимости со схемами, не представимыми типизированной нодой.
+    /// </summary>
+    protected virtual string PrintTorchSharpCompatibility(
+        CompilerOnnxStep operation,
+        CompilerTorchSharpPrintContext context
+    )
+    {
+        throw Unsupported(
+            operation.Span,
+            $"Operator '{OnnxName}' requires generated node type '{typeof(TNode).Name}'."
+        );
+    }
+
+    protected virtual string PrintTorchSharp(
+        TNode node,
+        CompilerOnnxStep operation,
+        CompilerTorchSharpPrintContext context
+    )
+    {
+        return PrintTorchSharp(node, operation.Span);
     }
 
     internal override OnnxNode GetNodeForAnalysis(OnnxNode node)

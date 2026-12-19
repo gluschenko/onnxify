@@ -1,4 +1,4 @@
-using Onnxify;
+﻿using Onnxify;
 using Onnxify.Compiler.Operators.Helpers;
 
 namespace Onnxify.Compiler.Operators;
@@ -34,7 +34,10 @@ internal sealed class BatchNormalizationOperator() : CompilerOperator<Onnxify.Ba
         return result;
     }
 
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         if (context.CallName != "torch.nn.functional.batch_norm" || context.Invocation is not { Arguments.Count: >= 5 and <= 8 } call)
         {

@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using Onnxify;
 using Onnxify.Compiler.Operators.Helpers;
 
@@ -62,16 +62,15 @@ internal sealed class ReshapeOperator() : CompilerOperator<Onnxify.Reshape>(Comp
         return PrintTorchSharp(node, span, context: null);
     }
 
-    public override string PrintTorchSharp(
+    protected override string PrintTorchSharp(
+        Onnxify.Reshape node,
         CompilerOnnxStep operation,
-        CompilerTorchSharpPrintContext context)
+        CompilerTorchSharpPrintContext context
+    )
     {
-        if (!TryGetTypedNode(operation.Node, out var reshape))
-        {
-            throw Unsupported(operation.Span, "Reshape requires the generated ONNX Reshape node type.");
-        }
+        var result = PrintTorchSharp(node, operation.Span, context);
 
-        return PrintTorchSharp(reshape, operation.Span, context);
+        return result;
     }
 
     public override string? ValidateOnnxNode(
@@ -94,7 +93,10 @@ internal sealed class ReshapeOperator() : CompilerOperator<Onnxify.Reshape>(Comp
                 : null;
     }
 
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         if (expression is not CompilerInvocationExpression invocation)
         {
@@ -253,10 +255,14 @@ internal sealed class ReshapeOperator() : CompilerOperator<Onnxify.Reshape>(Comp
         CompilerTorchSharpPrintContext? context)
     {
         var inputName = CompilerCSharpNaming.Identifier(node.Data.Name);
-        var shapeValues = context is not null
+        long[]? shapeValues = null;
+        if (context is not null
             && context.TryGetTensorInitializer(node.Shape.Name, out var initializer)
-                ? GetShapeValues(initializer!, node, span)
-                : null;
+            && initializer is not null)
+        {
+            shapeValues = GetShapeValues(initializer, node, span);
+        }
+
         if (shapeValues is null)
         {
             return $"ReshapeWithRuntimeShape({inputName}, {CompilerCSharpNaming.Identifier(node.Shape.Name)}, {node.Allowzero ?? 0}L)";
@@ -266,7 +272,9 @@ internal sealed class ReshapeOperator() : CompilerOperator<Onnxify.Reshape>(Comp
             dimension == 0 && node.Allowzero is not 1
                 ? $"{inputName}.shape[{index.ToString(CultureInfo.InvariantCulture)}]"
                 : dimension.ToString(CultureInfo.InvariantCulture) + "L");
-        return $"{inputName}.reshape(new long[] {{ {string.Join(", ", dimensions)} }})";
+        var result = $"{inputName}.reshape(new long[] {{ {string.Join(", ", dimensions)} }})";
+
+        return result;
     }
 
     private static long[]? GetShapeValues(

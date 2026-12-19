@@ -1,4 +1,4 @@
-using Onnxify;
+﻿using Onnxify;
 using System.Globalization;
 
 namespace Onnxify.Compiler.Operators;

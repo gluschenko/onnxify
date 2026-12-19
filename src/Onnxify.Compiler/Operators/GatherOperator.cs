@@ -1,4 +1,4 @@
-using Microsoft.CodeAnalysis;
+﻿using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Onnxify;
@@ -73,7 +73,10 @@ internal sealed class GatherOperator() : CompilerOperator<Onnxify.Gather>(Compil
             """;
     }
 
-    public override bool TryScanTorchSharp(TorchSharpOperatorScanContext context, CompilerExpression expression)
+    protected override bool TryScanTorchSharpExpression(
+        TorchSharpOperatorScanContext context,
+        CompilerExpression expression
+    )
     {
         if (context.CallName != "Tensor.index_select" || context.Receiver is null || context.Invocation is not { Arguments.Count: 2 } invocation)
             return false;
