@@ -40,6 +40,7 @@ In short, `Onnxify` is for teams that need control, transparency, and editabilit
 - `OnnxGraph.Clean(...)` for deterministic, idempotent liveness cleanup of dead nodes, stale value-info entries, and unused dense or sparse initializers. Cleanup preserves graph inputs and outputs unless explicitly requested through `OnnxGraphCleanupFlags`.
 - Graph-level `Document`, `MetadataProps`, and `QuantizationAnnotations` accessors for the corresponding ONNX `GraphProto` fields.
 - Typed value and tensor descriptions through `OnnxValue`, `OnnxTensor<T>`, and `OnnxTensorType`.
+- Generated typed operator nodes and `OnnxNodeFactory.Create<TNode>(node)` for projecting a generic `OnnxNode` into its operator-specific type. The factory validates the operator type and domain; the original generic node remains available when an imported opset form must be preserved.
 
 ## Cleaning Unused Graph Data
 

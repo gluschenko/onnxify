@@ -65,6 +65,8 @@ public sealed class OnnxCompatibilityMetadataGenerator : IIncrementalGenerator
             .ThenBy(x => x.Name, StringComparer.Ordinal)
             .ToArray();
 
+        var nodeStructureCompatibleVersions = GetNodeStructureCompatibleVersions(schemaRoot.Operators);
+
         var historicalSchemaLines = historicalSchemas
             .Select(x => $$"""
             AddHistorical(
@@ -103,6 +105,12 @@ public sealed class OnnxCompatibilityMetadataGenerator : IIncrementalGenerator
         var currentStructuralCompatibilityLines = currentStructuralCompatibility
             .Select(x => $$"""
             currentStructuralCompatibility[new OperatorKey({{AsStringLiteral(x.Domain)}}, {{AsStringLiteral(x.Name)}})] = {{x.MinimumCurrentStructureSinceVersion}};
+            """)
+            .ToArray();
+
+        var nodeStructureCompatibleVersionLines = nodeStructureCompatibleVersions
+            .Select(x => $$"""
+            nodeStructureCompatibleVersions[new OperatorKey({{AsStringLiteral(x.Key.Domain)}}, {{AsStringLiteral(x.Key.Name)}})] = new HashSet<int> { {{string.Join(", ", x.Value)}} };
             """)
             .ToArray();
 
@@ -176,6 +184,15 @@ public sealed class OnnxCompatibilityMetadataGenerator : IIncrementalGenerator
                     ? string.Join("\n", currentStructuralCompatibilityLines).Indent(2) 
                     : string.Empty)}}
             }
+
+            internal static partial void PopulateNodeStructureCompatibleVersions(
+                Dictionary<OperatorKey, HashSet<int>> nodeStructureCompatibleVersions
+            )
+            {
+                {{(nodeStructureCompatibleVersionLines.Length > 0
+                    ? string.Join("\n", nodeStructureCompatibleVersionLines).Indent(2)
+                    : string.Empty)}}
+            }
         }
         #nullable restore
         """;
@@ -225,6 +242,61 @@ public sealed class OnnxCompatibilityMetadataGenerator : IIncrementalGenerator
             .OrderBy(x => x.Key.Domain, StringComparer.Ordinal)
             .ThenBy(x => x.Key.Name, StringComparer.Ordinal)
             .ToDictionary(x => x.Key, x => x.Value);
+    }
+
+    internal static IReadOnlyDictionary<(string Domain, string Name), IReadOnlyList<int>> GetNodeStructureCompatibleVersions(
+        IEnumerable<OperatorSchema> operators
+    )
+    {
+        return operators
+            .GroupBy(x => (x.Domain, x.Name))
+            .Select(group =>
+            {
+                var versions = group
+                    .GroupBy(x => x.SinceVersion)
+                    .Select(x => x.First())
+                    .OrderBy(x => x.SinceVersion)
+                    .ToArray();
+                var latest = versions[versions.Length - 1];
+                var compatibleVersions = versions
+                    .Where(schema => CanRepresentHistoricalSchemaWithCurrentNode(schema, latest))
+                    .Select(schema => schema.SinceVersion)
+                    .ToArray();
+
+                return new KeyValuePair<(string Domain, string Name), IReadOnlyList<int>>(
+                    (latest.Domain, latest.Name),
+                    compatibleVersions);
+            })
+            .OrderBy(x => x.Key.Domain, StringComparer.Ordinal)
+            .ThenBy(x => x.Key.Name, StringComparer.Ordinal)
+            .ToDictionary(x => x.Key, x => x.Value);
+    }
+
+    private static bool CanRepresentHistoricalSchemaWithCurrentNode(OperatorSchema historical, OperatorSchema current)
+    {
+        if (!string.Equals(GetInputOutputStructuralSignature(historical), GetInputOutputStructuralSignature(current), StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var currentAttributes = current.Attributes.ToDictionary(x => x.Name, StringComparer.Ordinal);
+        var historicalAttributes = historical.Attributes.ToDictionary(x => x.Name, StringComparer.Ordinal);
+
+        foreach (var historicalAttribute in historicalAttributes)
+        {
+            var name = historicalAttribute.Key;
+            var attribute = historicalAttribute.Value;
+            if (!currentAttributes.TryGetValue(name, out var currentAttribute)
+                || attribute.Type != currentAttribute.Type
+                || (currentAttribute.Required && !attribute.Required))
+            {
+                return false;
+            }
+        }
+
+        return currentAttributes
+            .Where(attribute => !historicalAttributes.ContainsKey(attribute.Key))
+            .All(static attribute => !attribute.Value.Required);
     }
 
     private static GeneratedOperatorSchema ToGeneratedSchema(OperatorSchema schema)
@@ -313,6 +385,19 @@ public sealed class OnnxCompatibilityMetadataGenerator : IIncrementalGenerator
 
     private static string GetStructuralSignature(OperatorSchema schema)
     {
+        var inputOutput = GetInputOutputStructuralSignature(schema);
+
+        var attributes = string.Join(
+            ";",
+            schema.Attributes
+                .OrderBy(x => x.Name, StringComparer.Ordinal)
+                .Select(x => $"{x.Name}|{x.Required}|{x.Type}"));
+
+        return $"{inputOutput}A[{attributes}]";
+    }
+
+    private static string GetInputOutputStructuralSignature(OperatorSchema schema)
+    {
         var inputs = string.Join(
             ";",
             schema.Inputs.Select(x => $"{x.Name}|{(int)x.Option}|{x.MinArity}"));
@@ -321,13 +406,7 @@ public sealed class OnnxCompatibilityMetadataGenerator : IIncrementalGenerator
             ";",
             schema.Outputs.Select(x => $"{x.Name}|{(int)x.Option}|{x.MinArity}"));
 
-        var attributes = string.Join(
-            ";",
-            schema.Attributes
-                .OrderBy(x => x.Name, StringComparer.Ordinal)
-                .Select(x => $"{x.Name}|{x.Required}|{x.Type}"));
-
-        return $"I[{inputs}]O[{outputs}]A[{attributes}]";
+        return $"I[{inputs}]O[{outputs}]";
     }
 
     private sealed class GeneratedOperatorSchema

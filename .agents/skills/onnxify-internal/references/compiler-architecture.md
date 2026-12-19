@@ -36,6 +36,8 @@ Exact names may change, but tree construction and generation must return compile
 - Use compiler-owned contracts for package-specific sources and sinks to keep the graph acyclic.
 - Use deterministic, most-specific-first scanner/printer/extension dispatch.
 - Preserve explicit diagnostics, source spans, normalized attributes, symbolic dimensions, metadata, scopes, and state.
+- Preserve the source model's opset schema during ONNX round-trips. Typed generated nodes are the default only when conversion preserves the imported input/output and attribute form; retain a raw generic node as the operation's sole stored node for legacy schema forms or when typed reconstruction adds defaults or changes the wire representation. Create a typed projection transiently for analysis/printing; do not store a second raw-node sidecar. Do not remove compatibility branches without round-trip evidence across the affected opsets.
+- Audit schema transitions such as Cast-24 (adds `round_mode`; `to` remains an attribute), Clip-11 (bounds attributes to inputs), Reshape-14 (`allowzero`), Shape-15 (`start`/`end`), and Squeeze/Unsqueeze/ReduceSum-13 (axes attribute to input).
 - Prefer shared semantic abstractions and operator-family implementations over fixture-specific branches.
 - Retain compatibility fallbacks only as explicitly marked migration surfaces with retirement conditions.
 

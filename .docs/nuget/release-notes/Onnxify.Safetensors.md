@@ -1,3 +1,10 @@
+## 0.4.0
+
+- Replaced the dependency on `Onnxify` with `Onnxify.Abstractions` for shared numeric types and implemented safetensors dtype mapping against the package's own `DataType` enum.
+- Added .NET Standard 2.0 support, using `Onnxify.Abstractions.Data.Numerics.Float16` there and the platform `System.Half` on modern .NET.
+- Added runtime-typed `SetTensor(...)` and shared `Onnxify.Abstractions.Data.Numerics.BFloat16` support in generic `Set<T>(...)` and `Get<T>(...)` APIs.
+- Updated the package version for the coordinated Onnxify 0.4.0 release.
+
 ## 0.3.11
 
 - Updated the package version for the coordinated Onnxify 0.3.11 release.

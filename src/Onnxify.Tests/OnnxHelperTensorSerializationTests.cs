@@ -1,4 +1,4 @@
-using Onnxify.Data.Numerics;
+using Onnxify.Abstractions.Data.Numerics;
 using Onnxify.Helpers;
 
 namespace Onnxify.Tests;
@@ -33,6 +33,30 @@ public sealed class OnnxHelperTensorSerializationTests
         Assert.Equal("tokens", typed.Name);
         Assert.Equal([2L], typed.Shape);
         Assert.Equal(["hello", "world"], typed.Value.ToArray());
+    }
+
+    [Fact]
+    public void SerializeTensor_AndDeserializeTensor_PreservesUInt32DataType()
+    {
+        var model = OnnxModel.Create();
+        var tensor = model.Graph.AddTensor("unsigned", [], [uint.MaxValue]);
+
+        var restored = Assert.IsType<OnnxTensor<uint>>(OnnxHelper.DeserializeTensor(tensor.SerializeTensor()));
+
+        Assert.Equal(typeof(uint), restored.DataType);
+        Assert.Equal([uint.MaxValue], restored.Value.ToArray());
+    }
+
+    [Fact]
+    public void SerializeTensor_AndDeserializeTensor_PreservesUInt64DataType()
+    {
+        var model = OnnxModel.Create();
+        var tensor = model.Graph.AddTensor("unsigned", [], [ulong.MaxValue]);
+
+        var restored = Assert.IsType<OnnxTensor<ulong>>(OnnxHelper.DeserializeTensor(tensor.SerializeTensor()));
+
+        Assert.Equal(typeof(ulong), restored.DataType);
+        Assert.Equal([ulong.MaxValue], restored.Value.ToArray());
     }
 
     [Fact]

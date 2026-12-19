@@ -1,5 +1,5 @@
 using Onnxify.Data;
-using Onnxify.Data.Numerics;
+using Onnxify.Abstractions.Data.Numerics;
 using Onnxify.Helpers;
 using Onnxify.Safetensors;
 using SafeTensorsArchive = Onnxify.Safetensors.SafeTensors;

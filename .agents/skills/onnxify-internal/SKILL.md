@@ -80,6 +80,18 @@ For OXY-019 and subtasks OXY-020—OXY-027, read the relevant dedicated pages be
 - Keep placeholder or future-facing projects small unless the user explicitly asks to expand them.
 - Prefer focused, repo-consistent edits over broad reorganizations. This repo is still evolving.
 
+## Typed ONNX Nodes By Default
+
+- Prefer the generated `Onnxify.<Operator>` node for an ONNX operator when the generated representation preserves the exact schema form required by the model's imported opset. Construct it through its generated input/output options; in the compiler, use `CompilerOperator<TNode>` and register schema reconstruction in `CompilerTypedNodeFactory`.
+- Keep `CompilerTypedNodeFactory.Create<TNode>` typed. Do not add a generic `OnnxNode` fallback or optional operator-name/domain arguments to make an untyped node fit the typed factory.
+- Do not declare a standard operator's `NodeType` as `typeof(OnnxNode)` when Onnxify generates its type. Generated node classes inherit from `OnnxNode`; check exact runtime type or the generated type rather than treating the base class as the operator representation.
+- Before a typed-node migration, inspect the operator's ONNX schema history and the model's imported opset. Generated classes may model a latest or union schema; typed construction can add defaults, change input counts, or convert a legacy attribute into a newer input form.
+- Check known transitions such as Cast-24 (adds `round_mode`; `to` remains an attribute), Clip-11 (bounds attributes to inputs), Reshape-14 (`allowzero`), Shape-15 (`start`/`end`), and Squeeze/Unsqueeze/ReduceSum-13 (axes attribute to input).
+- Preserve opset-aware compatibility branches and legacy attributes. If typed projection changes or cannot represent the imported node's exact wire structure, keep that raw node as the operation's single stored node and re-emit it unchanged; create a typed projection only transiently for compiler-side interpretation. Do not store a second `OriginalNode` beside the typed node. Do not delete a compatibility branch or generic-node fallback solely to reduce `OnnxNode` usage; retire it only after round-trip coverage proves the behavior for all affected opset forms.
+- Before directly constructing `OnnxNode`, check whether the generated schema can represent the operator and its attributes. If the type is missing, inspect and update the source-generator schema inputs when appropriate.
+- Direct `OnnxNode` construction is an exceptional escape hatch for cases with no generated representation, such as a compiler-owned custom-domain identity that must preserve its operator name for round-trip recognition, or an imported schema form that generated construction would rewrite. Isolate the exception, document why typed emission changes the wire form, and add focused coverage for the preserved semantics.
+- A generic node received while importing a model is not by itself a reason to create another generic node. First compare the typed projection's inputs, outputs, attributes, defaults, and metadata with the imported node. Keep the raw form when any difference would affect opset compatibility or semantics.
+
 ## Ownership Rules
 
 - Put library semantics in `src/Onnxify` and `src/Onnxify.TorchSharp`, not in docs-only or sample-only projects.
@@ -100,64 +112,216 @@ For OXY-019 and subtasks OXY-020—OXY-027, read the relevant dedicated pages be
 - When changing package metadata conventions, update `src/Directory.Build.props` and `.docs` together so packaging behavior and repository docs do not drift apart.
 - If a `.docs` subfolder becomes obsolete after a metadata-layout change, remove it or document why it still exists.
 
-## Code Style
+## Code Style and Smells
 
-- Prefer explicit multi-line wrapping for long or intentionally expanded method declarations and method calls.
-- In this repo, when a method declaration or invocation is split across multiple lines, put the closing parenthesis on its own line instead of attaching it to the last argument line.
-- Apply the same rule to constructors and other argument lists when the call or declaration is formatted vertically.
-- Name constants in C++-style uppercase snake case rather than PascalCase.
+These C# conventions apply across the repository, including graph authoring, compiler code, generators, tests, and TorchSharp examples. Treat the smell checks as review heuristics for touched code; fix nearby, low-risk issues without turning an unrelated task into a broad cleanup.
 
-Preferred declaration style:
+- Keep calls with up to three short arguments on one line when they fit. For a multiline call, put each argument on its own line and put the closing parenthesis on its own line. Start a multiline lambda on its own line inside the invocation; apply this to LINQ calls such as `Select`, `Where`, and `ToDictionary` as well.
+- For calls with more than three arguments, name every argument and put each on its own line. Apply the same layout to constructor calls and declarations with more than three parameters.
+- In a multiline tuple element, prefer keeping the tuple opener with its first element and put both closing parentheses together after the invocation, as `)),`. If the tuple itself is vertical, put the invocation and tuple closes on separate lines. Keep short tuple elements such as `("status", GetStatus()),` together.
+- Put a trailing comma after the final member of a multiline object initializer. Do not add trailing commas after method arguments.
+- Never use the C# null-forgiving operator in source code or generated C# examples. Establish non-null state with checks, pattern matching, early returns, or a meaningful exception.
+- In a multi-stage method, assign a non-trivial final value to `result` before returning it. Keep simple methods and guard-clause returns direct; do not introduce a temporary variable solely to rename a trivial expression.
+- Separate validation, ONNX parsing, graph rewriting, weight loading, and code emission into readable stages. Extract a helper when a stage has an independent purpose; avoid both one long method and helpers that only rename a single expression.
+- Avoid opaque callback contracts. Prefer an existing domain-specific delegate or introduce a named delegate when a callback has multiple parameters or non-obvious semantics. Keep a simple `Action<CompilerDiagnostic>` when its meaning is clear.
+- Use LINQ method syntax for straightforward transformations of one graph or tensor collection. Query syntax is useful for joins or multiple related sources; do not impose EF-specific query conventions on this repository. Name intermediate collections when a dense chain obscures graph ownership, ONNX value names, or tensor transformations.
+- Name constants in C++-style uppercase snake case. Assign explicit numeric values to enum members: use `0` for sentinel members such as `Unknown` or `None`, otherwise start at `1`; preserve existing public or serialized values and use explicit powers of two for `[Flags]` enums.
+- Keep braces around multiline conditional and loop bodies. Separate logical stages with blank lines so validation, loading, conversion, and persistence are easy to distinguish.
+- Do not add generic divide-by-zero guards to ONNX operator lowering: preserve operator semantics. Validate a zero divisor only where the public API contract requires rejecting it, such as a configuration value or shape calculation.
+- Do not hide failed imports or unsupported operators behind empty graphs, default tensors, or silent coercions. Return compiler diagnostics or throw the documented unsupported-operation exception.
+- Do not inline learned model weights into compiler-generated source. Keep them in ONNX or Safetensors storage. `Onnxify.ProjectGenerator` intentionally embeds tensors with fewer than 20 elements and writes larger tensors to binary assets; preserve that policy unless the task changes it.
+- Do not construct raw `OnnxNode` instances for standard operators when a typed generated node can preserve the imported opset's exact form. See [Typed ONNX Nodes By Default](#typed-onnx-nodes-by-default) for compatibility and escape-hatch rules.
+- Before adding another helper or abstraction, check whether an existing layer owns the behavior: `OnnxModel` owns model I/O, `OnnxGraph` owns graph mutation, `Onnxify.Compiler` owns import/lowering/emission, and `Onnxify.ProjectGenerator` owns reconstruction-project generation.
+
+### Method declaration and result flow
+
+For a multi-stage method, keep the import result explicit, stop on diagnostics before using its value, and assign the final non-trivial result before returning it:
 
 ```csharp
-public void SomeMethod(
-    int a,
-    int b,
-    int c
+public static CompilerResult<OnnxModel> RebuildModel(
+    OnnxModel sourceModel,
+    string document,
+    OnnxModelCreationOptions? generationOptions = null
 )
 {
-    // ...
+    var importResult = Compiler.CreateTreeFromOnnx(
+        model: sourceModel,
+        document: document
+    );
+
+    if (!importResult.IsSuccess || importResult.Value is null)
+    {
+        return CompilerResult<OnnxModel>.Failure(importResult.Diagnostics);
+    }
+
+    var result = Compiler.GenerateOnnx(
+        tree: importResult.Value,
+        options: generationOptions
+    );
+
+    return result;
 }
 ```
 
-Preferred invocation style:
+### Invocation, constructors, and nested calls
+
+Use named arguments for long calls, group options in an object initializer, and keep a typed operator's graph wiring visible:
+
+Constructor declarations follow the same multiline parameter layout. For example, `CompilerDiagnostic` has more than three parameters:
 
 ```csharp
-SomeMethod(
-    a: 1,
-    b: 2,
-    c: 4
+public CompilerDiagnostic(
+    string code,
+    string message,
+    CompilerDiagnosticStage stage,
+    CompilerDiagnosticSeverity severity,
+    CompilerSourceSpan? span = null,
+    CompilerDiagnosticContext? context = null
+)
+{
+    if (string.IsNullOrWhiteSpace(code))
+    {
+        throw new ArgumentException("Diagnostic code cannot be empty.", nameof(code));
+    }
+
+    if (string.IsNullOrWhiteSpace(message))
+    {
+        throw new ArgumentException("Diagnostic message cannot be empty.", nameof(message));
+    }
+
+    Code = code;
+    Message = message;
+    Stage = stage;
+    Severity = severity;
+    Span = span;
+    Context = context;
+}
+
+var diagnostic = new CompilerDiagnostic(
+    code: "ONNXCOMP001",
+    message: "Operator mapping is unsupported.",
+    stage: CompilerDiagnosticStage.Emit,
+    severity: CompilerDiagnosticSeverity.Error
 );
 ```
 
-Avoid this style when using vertical argument layout:
-
 ```csharp
-public void SomeMethod(
-    int a,
-    int b,
-    int c)
+var generationOptions = new CompilerCSharpGenerationOptions
 {
-    // ...
-}
+    Namespace = "Sample.Generated",
+    ClassName = "ImageClassifier",
+    WeightStorage = CompilerWeightStorageKind.Onnx,
+};
 
-SomeMethod(
-    a,
-    b,
-    c);
+var generated = Compiler.GenerateSourceCode(
+    tree: tree,
+    options: generationOptions
+);
+
+var add = new Add(
+    "sum",
+    new AddInputOutputOptions
+    {
+        A = left,
+        B = right,
+        C = output,
+    }
+);
+
+model.Graph.AddNode(add);
 ```
 
-Preferred constant naming:
+Nested calls use the same layout. This example keeps file loading options explicit:
+
+```csharp
+var model = OnnxModel.FromFile(
+    Path.Combine(
+        modelDirectory,
+        modelFileName
+    ),
+    options: new OnnxModelBaseOptions
+    {
+        NodeTypeResolutionStrategy = NodeTypeResolutionStrategy.PreserveUntyped,
+    }
+);
+```
+
+### Tuples and LINQ over ONNX graphs
+
+Keep a multiline call inside a tuple element together at the closing boundary, or format the tuple itself vertically when that is easier to scan:
+
+```csharp
+var graphSummaries = new[]
+{
+    ("inputs", string.Join(
+        ", ",
+        model.Graph.Inputs.Select(static input => input.Name)
+    )),
+    ("initializers", string.Join(
+        ", ",
+        model.Graph.Initializers.Select(static initializer => initializer.Name)
+    )),
+};
+
+var initializerSummary = (
+    "initializers",
+    string.Join(
+        ", ",
+        model.Graph.Initializers.Select(static initializer => initializer.Name)
+    )
+);
+
+var initializerNames = model.Graph.Initializers
+    .Where(
+        initializer => initializer.Name.StartsWith(
+            prefix,
+            StringComparison.Ordinal
+        )
+    )
+    .Select(
+        initializer => initializer.Name
+    )
+    .ToArray();
+```
+
+### TorchSharp module code
+
+The same general C# rules apply to TorchSharp architectures; retain realistic module names and name every parameter in a long constructor call:
+
+```csharp
+_features = Sequential(
+    ("stem", Sequential(
+        ("conv", Conv2d(
+            inputChannels: 3,
+            outputChannels: 16,
+            kernel_size: 3,
+            stride: 2,
+            padding: 1
+        )),
+        ("bn", BatchNorm2d(16)),
+        ("relu6", ReLU6())
+    )),
+    ("depthwise", Conv2d(
+        inputChannels: 16,
+        outputChannels: 16,
+        kernel_size: 3,
+        stride: 1,
+        padding: 1,
+        groups: 16
+    )),
+    ("pointwise", Conv2d(16, 32, kernel_size: 1)),
+    ("pool", AdaptiveAvgPool2d(1)),
+    ("flatten", Flatten())
+);
+```
+
+Use the repository's uppercase constant form for tensor policies:
 
 ```csharp
 private const long INLINE_TENSOR_ELEMENT_THRESHOLD = 20L;
 ```
 
-Avoid this constant naming style:
-
-```csharp
-private const long InlineTensorElementThreshold = 20L;
-```
+Avoid PascalCase constants such as `InlineTensorElementThreshold` and implicit enum numbering.
 
 ## Common Task Mapping
 
